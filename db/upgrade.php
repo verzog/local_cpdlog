@@ -206,5 +206,12 @@ function xmldb_local_cpdlog_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026112101, 'local', 'cpdlog');
     }
 
+    if ($oldversion < 2026121001) {
+        // Course CPD becomes multi-category: one "CPD hours" number field per CPD category, replacing
+        // the single hours and category pair. Each course that set hours keeps them in its category.
+        \local_cpdlog\local\course_cpd::migrate_single_category();
+        upgrade_plugin_savepoint(true, 2026121001, 'local', 'cpdlog');
+    }
+
     return true;
 }

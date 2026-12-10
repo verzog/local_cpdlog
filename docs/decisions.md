@@ -151,19 +151,25 @@ scoping", 24/09/2026). Where this file and the scoping document differ, this fil
     activities on their name.
 
 21. **CPD from course completions, released by staff** (agreed 09/10/2026, release checklist
-    agreed 10/10/2026). Two locked course custom fields in a "CPD logbook" category,
-    `cpdlog_hours` (number) and `cpdlog_category` (select), say which courses award CPD. Nothing
-    is added automatically: completions (past ones included) wait on the course's release
-    checklist, where an approver releases them, creating an approved entry for those hours on the
-    completion date with the approver as reviewer and the member notified, or excludes them.
-    `local_cpdlog_completion` records each decision (released or excluded, by whom, when), so a
-    completion is released at most once, even if its entry is later deleted, and an excluded one
-    can still be released later. The deletion tool clears a member's rows and its guard
-    (completions before a deletion, or while one is queued) stops them being offered again.
-    Approvers get a daily notice only when new completions are waiting. The select field's options
-    list every category in creation order and only grow, because Moodle stores the option's
-    position; the label ends with the short name, which is what is read back. A staff page, _CPD
-    courses_, lists the courses that award CPD with released and waiting counts.
+    agreed 10/10/2026, multi-category 10/12/2026). A locked "CPD hours" number course custom field
+    per CPD category, in a "CPD logbook" field category, says which courses award CPD and how much
+    in each, so one course can award several categories at once (for example 16 hours Educational
+    Activities, 4 Reviewing Performance, 12 Measuring Outcomes). Nothing is added automatically:
+    completions (past ones included) wait on the course's release checklist, where an approver
+    releases them, creating one approved entry per awarded category on the completion date with the
+    approver as reviewer and the member notified, or excludes them. Each entry is keyed by its
+    category (`completion:<courseid>:<userid>:c<categoryid>`), so a category added to a course after
+    an earlier release is never imported twice. `local_cpdlog_completion` records each decision
+    (released or excluded, by whom, when), so a completion is released at most once, even if its
+    entries are later deleted, and an excluded one can still be released later. The deletion tool
+    clears a member's rows and its guard (completions before a deletion, or while one is queued)
+    stops them being offered again. Approvers get a daily notice only when new completions are
+    waiting. Each field is keyed by its category's id, so a rename never loses a course's value; the
+    fields only grow, because a category is disabled, not deleted, and its field is then kept but
+    awards nothing. (Until 10/12/2026 a single `cpdlog_hours` number and `cpdlog_category` select
+    pair allowed only one category per course; an upgrade step moved each course's value into the
+    matching per-category field.) A staff page, _CPD courses_, lists the courses that award CPD with
+    released and waiting counts.
 22. **Moodle App support as a site plugin** (agreed 10/10/2026). The logbook is in the official
     Moodle App's main menu through `db/mobile.php`, not a custom menu item, which is a Premium
     feature and showed the website in a frame the site's headers block. The first release lets

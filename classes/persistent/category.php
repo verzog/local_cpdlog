@@ -144,20 +144,20 @@ class category extends \core\persistent
     }
 
     /**
-     * Offers the new category in the course "CPD category" field.
+     * Gives the new category its own "CPD hours" course custom field.
      */
     protected function after_create() {
-        \local_cpdlog\local\course_cpd::sync_category_options();
+        \local_cpdlog\local\course_cpd::sync_fields();
     }
 
     /**
-     * Shows the category's new name in the course "CPD category" field.
+     * Keeps the category's "CPD hours" course custom field named after it.
      *
      * @param bool $result Whether the update succeeded.
      */
     protected function after_update($result) {
         if ($result) {
-            \local_cpdlog\local\course_cpd::sync_category_options();
+            \local_cpdlog\local\course_cpd::sync_fields();
         }
     }
 }

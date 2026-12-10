@@ -93,17 +93,19 @@ class moodle_source implements source
      */
     protected static function load(int $from, int $to): array {
         global $DB;
-        $field = course_cpd::get_field(course_cpd::FIELD_HOURS);
-        if (!$field) {
+        $fieldids = course_cpd::hours_field_ids();
+        if (!$fieldids) {
             return [];
         }
         // Courses hidden themselves, or in a hidden category, are left out.
+        [$insql, $inparams] = $DB->get_in_or_equal($fieldids, SQL_PARAMS_NAMED, 'field');
         $sql = 'SELECT c.id, c.fullname, c.startdate, c.category
                   FROM {course} c
                   JOIN {course_categories} cc ON cc.id = c.category AND cc.visible = 1
-                  JOIN {customfield_data} d ON d.instanceid = c.id AND d.fieldid = :fieldid AND d.decvalue > 0
-                 WHERE c.id <> :siteid AND c.visible = 1';
-        $courses = $DB->get_records_sql($sql, ['fieldid' => $field->get('id'), 'siteid' => SITEID]);
+                 WHERE c.id <> :siteid AND c.visible = 1
+                   AND EXISTS (SELECT 1 FROM {customfield_data} d
+                                WHERE d.instanceid = c.id AND d.fieldid ' . $insql . ' AND d.decvalue > 0)';
+        $courses = $DB->get_records_sql($sql, $inparams + ['siteid' => SITEID]);
         if (!$courses) {
             return [];
         }
@@ -112,7 +114,7 @@ class moodle_source implements source
         $bycategory = [];
         foreach ($courses as $course) {
             $course->contextid = \context_course::instance($course->id)->id;
-            $course->cpd = self::course_cpd((int) $course->id);
+            $course->cpd = self::course_awards((int) $course->id);
             $bycategory[$course->category][] = (int) $course->id;
             if ($course->startdate >= $from && $course->startdate < $to) {
                 $items[] = self::item('course', $course->fullname, $course->contextid, $course, (int) $course->startdate, true);
@@ -155,7 +157,7 @@ class moodle_source implements source
      * @param string $type course or event.
      * @param string $title The title as stored.
      * @param int $contextid The context to format the title in.
-     * @param \stdClass|null $course The course it belongs to, with contextid and cpd, or null.
+     * @param \stdClass|null $course The course it belongs to, with contextid and cpd (its awards), or null.
      * @param int $timestart When it starts.
      * @param bool $allday Whether only the date matters.
      * @return \stdClass
@@ -168,7 +170,9 @@ class moodle_source implements source
         int $timestart,
         bool $allday
     ): \stdClass {
-        $cpd = $course ? $course->cpd : null;
+        // A course may award several categories; the window shows the total hours and the categories together.
+        $awards = $course ? $course->cpd : [];
+        $names = array_map(static fn($award) => (string) $award->category->get('name'), $awards);
         return (object) [
             'type' => $type,
             'title' => $title,
@@ -177,8 +181,8 @@ class moodle_source implements source
             'coursename' => $course ? $course->fullname : '',
             'timestart' => $timestart,
             'allday' => $allday,
-            'hours' => $cpd ? (float) $cpd->hours : null,
-            'category' => $cpd ? (string) $cpd->category->get('name') : '',
+            'hours' => $awards ? array_sum(array_map(static fn($award) => (float) $award->hours, $awards)) : null,
+            'category' => $awards ? implode(', ', $names) : '',
             'url' => $course ? (new \moodle_url('/course/view.php', ['id' => $course->id]))->out(false) : '',
             'courseids' => $course ? [(int) $course->id] : [],
         ];
@@ -197,17 +201,17 @@ class moodle_source implements source
     }
 
     /**
-     * Returns a course's CPD, or null if it cannot be worked out (for example, no category is enabled).
+     * Returns a course's CPD awards, or an empty array if they cannot be worked out.
      *
      * @param int $courseid The course.
-     * @return \stdClass|null
+     * @return \stdClass[]
      */
-    protected static function course_cpd(int $courseid): ?\stdClass {
+    protected static function course_awards(int $courseid): array {
         try {
-            return course_cpd::get_course_cpd($courseid);
+            return course_cpd::get_course_awards($courseid);
         } catch (\moodle_exception $e) {
             unset($e);
-            return null;
+            return [];
         }
     }
 }

@@ -53,13 +53,6 @@ if ($hassiteconfig) {
             new lang_string('completionenabled_desc', 'local_cpdlog'),
             1
         ));
-        $settings->add(new admin_setting_configselect(
-            'local_cpdlog/completioncategory',
-            new lang_string('completioncategory', 'local_cpdlog'),
-            new lang_string('completioncategory_desc', 'local_cpdlog'),
-            'EA',
-            [\local_cpdlog\local\course_cpd::class, 'get_category_choices']
-        ));
 
         // Reminders before a reporting period closes, to members with targets not yet met.
         $settings->add(new admin_setting_configcheckbox(

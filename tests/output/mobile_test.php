@@ -148,7 +148,10 @@ final class mobile_test extends \advanced_testcase
             'eventtype' => 'course',
             'courseid' => $this->course->id,
         ]);
-        update_course((object) ['id' => $this->course->id, 'customfield_cpdlog_hours' => 2]);
+        $eafield = 'customfield_' . \local_cpdlog\local\course_cpd::field_shortname(
+            \local_cpdlog\persistent\category::get_record(['shortname' => 'EA'])
+        );
+        update_course((object) ['id' => $this->course->id, $eafield => 2]);
         $this->setUser($this->member);
 
         $result = mobile::mobile_logbook([]);

@@ -157,6 +157,34 @@ class local_cpdlog_generator extends component_generator_base
     }
 
     /**
+     * Sets the CPD hours a course awards in one category, through its "CPD hours" custom field.
+     *
+     * @param array $record course (short name), category (short name, default EA) and hours (default 1).
+     */
+    public function create_course_cpd(array $record): void {
+        global $DB;
+        $courseid = (int) $DB->get_field('course', 'id', ['shortname' => $record['course']], MUST_EXIST);
+        $category = category::get_record(['shortname' => $record['category'] ?? 'EA']);
+        if (!$category) {
+            throw new \coding_exception('Unknown CPD category ' . ($record['category'] ?? 'EA'));
+        }
+        $shortname = \local_cpdlog\local\course_cpd::field_shortname($category);
+        $hours = (float) ($record['hours'] ?? 1);
+        foreach (\core_course\customfield\course_handler::create()->get_instance_data($courseid, true) as $data) {
+            if ($data->get_field()->get('shortname') === $shortname) {
+                // A field the course has no value for yet comes back without these, so set them to save.
+                $data->set('instanceid', $courseid);
+                $data->set('contextid', \context_course::instance($courseid)->id);
+                $data->set('value', (string) $hours);
+                $data->set('decvalue', $hours);
+                $data->save();
+                return;
+            }
+        }
+        throw new \coding_exception('No CPD hours field for category ' . $category->get('shortname'));
+    }
+
+    /**
      * Records an audited CPD history row, in the latest audit (one is created if there is none).
      *
      * @param array $record user (username, or none for an unmatched member), key, day (DD/MM/YYYY),
