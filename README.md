@@ -19,6 +19,7 @@ agreed design decisions and the build plan.
 - [Moodle App](#moodle-app)
 - [Approving CPD (approvers)](#approving-cpd-approvers)
 - [Staff reports](#staff-reports)
+- [CPD snapshots](#cpd-snapshots)
 - [Calendar and reminders](#calendar-and-reminders)
 - [Upcoming CPD](#upcoming-cpd)
 - [CPD from course completions](#cpd-from-course-completions)
@@ -280,6 +281,26 @@ Custom reports_:
 Both can be filtered by cohort, by any custom user profile field, and by period, category, status
 or whether a target is met, and exported like any custom report. Staff with Report Builder editing
 rights can copy the starting reports or build new ones from these sources.
+
+## CPD snapshots
+
+The logbook total shown everywhere is worked out from a member's entries each time it is displayed,
+so it always reflects the entries as they stand now, iMIS imports included. A _snapshot_ writes that
+total down at a moment as a compliance record that does not change afterwards, even if entries are
+later edited, reversed or removed. Each snapshot records a member's approved hours in each category
+for a reporting period.
+
+- **Automatically:** closing a reporting period (_Periods_, the lock action) freezes every member
+  who has approved CPD in it. Closing, reopening and closing a period again does not freeze anyone a
+  second time for that close.
+- **On demand:** staff who can manage periods open _CPD snapshots_, choose a period and press **Take
+  snapshot now** to freeze everyone in it there and then — for example to issue a certificate before
+  a period closes. The page lists every snapshot taken for the period, with who was frozen, when and
+  how.
+
+Snapshots are kept as compliance records: a privacy deletion request leaves them in place, and they
+are removed only by the CPD data deletion tool, which deletes a member's snapshots with the rest of
+their CPD data.
 
 ## CPD from course completions
 
@@ -606,7 +627,8 @@ CPD data with the deletion tool:
 3. Check what will be removed, then confirm by typing the member's username (or, for a deleted
    account, its user ID).
 4. The deletion runs in the background within a few minutes. It removes all the member's entries,
-   evidence files and cohort choices, and clears their name from records where they acted as staff.
+   evidence files, cohort choices and compliance snapshots, and clears their name from records
+   where they acted as staff.
    It cannot be undone; export the member's data first with the data privacy tool if a copy is
    needed.
 

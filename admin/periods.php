@@ -22,8 +22,10 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+use local_cpdlog\local\snapshotter;
 use local_cpdlog\local\target_resolver;
 use local_cpdlog\persistent\period;
+use local_cpdlog\persistent\snapshot;
 use local_cpdlog\persistent\target;
 
 require(__DIR__ . '/../../../config.php');
@@ -58,7 +60,19 @@ if ($action !== '') {
     require_sesskey();
     if ($action === 'delete') {
         $period->delete();
+    } else if ($action === 'close' && !$period->is_closed()) {
+        // Closing a period freezes every member's CPD into a compliance snapshot (decision 27). The
+        // close and the snapshots commit together, so an interrupted close rolls back and a retry
+        // runs it again rather than leaving a closed period with only some members certified.
+        $transaction = $DB->start_delegated_transaction();
+        $period->set('status', period::STATUS_CLOSED);
+        $period->update();
+        $certified = snapshotter::snapshot_period($id, snapshot::REASON_PERIODCLOSE);
+        $transaction->allow_commit();
+        $message = get_string('snapshot:closed', 'local_cpdlog', $certified);
+        redirect($url, $message, null, \core\output\notification::NOTIFY_SUCCESS);
     } else {
+        // Reopening, or closing a period that is already closed.
         $period->set('status', $action === 'close' ? period::STATUS_CLOSED : period::STATUS_OPEN);
         $period->update();
     }

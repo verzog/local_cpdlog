@@ -326,6 +326,12 @@ $ADMIN->add('local_cpdlog', new admin_externalpage(
     new moodle_url('/local/cpdlog/admin/periods.php'),
     'local/cpdlog:manageperiods'
 ));
+$ADMIN->add('local_cpdlog', new admin_externalpage(
+    'local_cpdlog_snapshots',
+    new lang_string('snapshots', 'local_cpdlog'),
+    new moodle_url('/local/cpdlog/admin/snapshots.php'),
+    'local/cpdlog:manageperiods'
+));
 // The approval queue is visible to holders of local/cpdlog:approve.
 $ADMIN->add('local_cpdlog', new admin_externalpage(
     'local_cpdlog_review',

@@ -213,5 +213,14 @@ function xmldb_local_cpdlog_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026121001, 'local', 'cpdlog');
     }
 
+    if ($oldversion < 2026121100) {
+        // Frozen CPD compliance snapshots (decision 27).
+        $dbman = $DB->get_manager();
+        if (!$dbman->table_exists('local_cpdlog_snapshot')) {
+            $dbman->install_one_table_from_xmldb_file(__DIR__ . '/install.xml', 'local_cpdlog_snapshot');
+        }
+        upgrade_plugin_savepoint(true, 2026121100, 'local', 'cpdlog');
+    }
+
     return true;
 }

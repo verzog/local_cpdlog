@@ -152,6 +152,14 @@ class provider implements
             'decidedby' => 'privacy:metadata:local_cpdlog_import_row:decidedby',
             'timedecided' => 'privacy:metadata:local_cpdlog_import_row:timedecided',
         ], 'privacy:metadata:local_cpdlog_import_row');
+        $collection->add_database_table('local_cpdlog_snapshot', [
+            'userid' => 'privacy:metadata:local_cpdlog_snapshot:userid',
+            'periodid' => 'privacy:metadata:local_cpdlog_snapshot:periodid',
+            'categoryid' => 'privacy:metadata:local_cpdlog_snapshot:categoryid',
+            'hours' => 'privacy:metadata:local_cpdlog_snapshot:hours',
+            'reason' => 'privacy:metadata:local_cpdlog_snapshot:reason',
+            'timecreated' => 'privacy:metadata:local_cpdlog_snapshot:timecreated',
+        ], 'privacy:metadata:local_cpdlog_snapshot');
         $collection->add_subsystem_link('core_files', [], 'privacy:metadata:core_files');
         $collection->add_subsystem_link('core_message', [], 'privacy:metadata:core_message');
 
@@ -199,6 +207,8 @@ class provider implements
         foreach (['userid', 'requestedby'] as $field) {
             $userlist->add_from_sql($field, "SELECT {$field} FROM {local_cpdlog_deletion}", []);
         }
+        $userlist->add_from_sql('userid', 'SELECT userid FROM {local_cpdlog_snapshot}', []);
+        $userlist->add_from_sql('usermodified', 'SELECT usermodified FROM {local_cpdlog_snapshot} WHERE usermodified > 0', []);
         $userlist->add_from_sql('userid', 'SELECT userid FROM {local_cpdlog_reminder}', []);
         $userlist->add_from_sql('userid', 'SELECT userid FROM {local_cpdlog_completion}', []);
         $userlist->add_from_sql('actionedby', 'SELECT actionedby FROM {local_cpdlog_completion} WHERE actionedby > 0', []);
@@ -348,6 +358,22 @@ class provider implements
             $writer->export_data($subcontext, (object) ['pushes' => $pushes]);
         }
 
+        // CPD totals frozen into compliance snapshots.
+        $snapshots = [];
+        foreach ($DB->get_records('local_cpdlog_snapshot', ['userid' => $userid], 'timecreated, categoryid') as $snap) {
+            $snapshots[] = (object) [
+                'period' => isset($periods[$snap->periodid]) ? format_string($periods[$snap->periodid]) : '',
+                'category' => isset($categories[$snap->categoryid]) ? format_string($categories[$snap->categoryid]) : '',
+                'hours' => format_float($snap->hours, 2),
+                'reason' => $snap->reason,
+                'frozen' => transform::datetime($snap->timecreated),
+            ];
+        }
+        if ($snapshots) {
+            $subcontext = [$component, get_string('privacy:snapshots', 'local_cpdlog')];
+            $writer->export_data($subcontext, (object) ['snapshots' => $snapshots]);
+        }
+
         // CPD history from another system, as audited for import.
         $imports = [];
         foreach ($DB->get_records('local_cpdlog_import_row', ['userid' => $userid], 'activitydate, id') as $row) {
@@ -405,6 +431,9 @@ class provider implements
         }
         foreach ($DB->get_records('local_cpdlog_deletion', ['requestedby' => $userid]) as $deletion) {
             $actions[] = (object) ['deletionid' => $deletion->id, 'requested' => transform::datetime($deletion->timerequested)];
+        }
+        foreach ($DB->get_records('local_cpdlog_snapshot', ['usermodified' => $userid], '', 'id, timecreated') as $snap) {
+            $actions[] = (object) ['snapshotid' => $snap->id, 'frozen' => transform::datetime($snap->timecreated)];
         }
         foreach (self::CONFIG_TABLES as $table) {
             foreach ($DB->get_records($table, ['usermodified' => $userid], '', 'id, timemodified') as $row) {
@@ -485,6 +514,10 @@ class provider implements
             return true;
         }
         if ($DB->record_exists('local_cpdlog_reminder', ['userid' => $userid])) {
+            return true;
+        }
+        $select = 'userid = :u1 OR usermodified = :u2';
+        if ($DB->record_exists_select('local_cpdlog_snapshot', $select, ['u1' => $userid, 'u2' => $userid])) {
             return true;
         }
         $select = 'userid = :u1 OR actionedby = :u2';

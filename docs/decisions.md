@@ -247,6 +247,27 @@ scoping", 24/09/2026). Where this file and the scoping document differ, this fil
       column) as already in the logbook.
     - `local_cpdlog_push` holds each entry's iMIS key and last send; the privacy provider declares
       it and the data sent to iMIS. The deletion tool removes Moodle's push records but not iMIS rows.
+27. **Freezing CPD into compliance snapshots (phase 7)** (agreed 10/12/2026). The live logbook tally
+    is always derived from entries, so it changes when entries are edited, reversed or deleted. A
+    snapshot writes a member's approved hours per category down at a moment, as a compliance record
+    that never changes. The tally itself is still never stored; a snapshot is a separate, deliberate
+    certification kept beside the entries.
+    - **What:** one `local_cpdlog_snapshot` row per member, period and category with approved hours;
+      a category with none is left out and reads as zero. Built from `progress`, so it counts CPD
+      from every source once approved (members' entries, released course completions and iMIS
+      imports). The rows of one certification share a userid, periodid, reason and timecreated, and
+      are append-only: a later snapshot adds a fresh certification, never changing an earlier one.
+    - **When:** automatically when a reporting period is closed (the close action on the periods
+      page), freezing every member with approved CPD once — closing, reopening and closing again
+      does not refreeze; and on demand from the CPD snapshots page, where staff holding
+      `local/cpdlog:manageperiods` freeze a whole period at any time, which is always taken.
+    - **Privacy:** the provider declares, lists and exports a member's snapshots, and records the
+      staff member who froze each. Like CPD entries (decision 12), snapshots are retained on a
+      privacy deletion request and removed only by the staff CPD-data-deletion tool, which deletes a
+      member's snapshots alongside their entries.
+    - **Not yet:** members do not see their own certified snapshots, and target outcomes (met or not)
+      are not frozen; both can follow. The frozen hours are the tally, which can still be read against
+      a closed period's (then immutable) targets.
 
 ## Schema notes
 

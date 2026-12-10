@@ -59,6 +59,7 @@ final class provider_test extends \core_privacy\tests\provider_testcase
             'local_cpdlog_period',
             'local_cpdlog_push',
             'local_cpdlog_reminder',
+            'local_cpdlog_snapshot',
             'local_cpdlog_target',
         ], $names);
     }
@@ -387,5 +388,58 @@ final class provider_test extends \core_privacy\tests\provider_testcase
         provider::delete_data_for_user(new approved_contextlist($member, 'local_cpdlog', [$system->id]));
         $this->assertSame(0, $DB->count_records('local_cpdlog_import_row'));
         $this->assertSame(1, $DB->count_records('local_cpdlog_import_run'));
+    }
+
+    /**
+     * Compliance snapshots are listed and exported to the member, recorded as an action for the staff
+     * member who froze them, and, like CPD entries, retained on a privacy deletion request.
+     */
+    public function test_snapshots(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $member = $this->getDataGenerator()->create_user();
+        $staff = $this->getDataGenerator()->create_user();
+        $this->setUser($staff);
+        $generator = $this->getDataGenerator()->get_plugin_generator('local_cpdlog');
+        $period = $generator->create_period(['name' => '2026', 'firstday' => '01/01/2026', 'lastday' => '31/12/2026']);
+        $generator->create_entry([
+            'userid' => $member->id,
+            'periodid' => $period->get('id'),
+            'category' => 'EA',
+            'hours' => 16,
+            'status' => entry::STATUS_APPROVED,
+        ]);
+        \local_cpdlog\local\snapshotter::snapshot_member(
+            (int) $member->id,
+            (int) $period->get('id'),
+            \local_cpdlog\persistent\snapshot::REASON_MANUAL
+        );
+        $system = \context_system::instance();
+        $component = get_string('pluginname', 'local_cpdlog');
+
+        $userlist = new userlist($system, 'local_cpdlog');
+        provider::get_users_in_context($userlist);
+        $this->assertEqualsCanonicalizing([$member->id, $staff->id], $userlist->get_userids());
+
+        $this->export_context_data_for_user($member->id, $system, 'local_cpdlog');
+        $data = writer::with_context($system)->get_data([$component, get_string('privacy:snapshots', 'local_cpdlog')]);
+        $this->assertCount(1, $data->snapshots);
+        $this->assertSame('16.00', $data->snapshots[0]->hours);
+        $this->assertSame('Educational activities', $data->snapshots[0]->category);
+
+        writer::reset();
+        $this->export_context_data_for_user($staff->id, $system, 'local_cpdlog');
+        $actions = writer::with_context($system)->get_data([$component, get_string('privacy:staffactions', 'local_cpdlog')]);
+        $snapshotids = [];
+        foreach ($actions->actions as $action) {
+            if (isset($action->snapshotid)) {
+                $snapshotids[] = $action->snapshotid;
+            }
+        }
+        $this->assertCount(1, $snapshotids);
+
+        // Like CPD entries, snapshots are retained on a privacy deletion request.
+        provider::delete_data_for_user(new approved_contextlist($member, 'local_cpdlog', [$system->id]));
+        $this->assertSame(1, $DB->count_records('local_cpdlog_snapshot', ['userid' => $member->id]));
     }
 }
