@@ -59,6 +59,11 @@ class behat_local_cpdlog_generator extends behat_generator_base
                 'datagenerator' => 'course_completion',
                 'required' => ['user', 'course'],
             ],
+            'course cpd' => [
+                'singular' => 'course cpd',
+                'datagenerator' => 'course_cpd',
+                'required' => ['course', 'hours'],
+            ],
             'import rows' => [
                 'singular' => 'import row',
                 'datagenerator' => 'import_row',

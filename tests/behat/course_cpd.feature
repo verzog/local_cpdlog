@@ -6,10 +6,13 @@ Feature: Releasing course completions to CPD logbooks
 
   Background:
     Given the following "courses" exist:
-      | fullname          | shortname | customfield_cpdlog_hours |
-      | Dermoscopy basics | DERM1     | 2.5                      |
-      | Practice audit    | AUDIT1    | 0                        |
-      | Unrelated course  | OTHER1    |                          |
+      | fullname          | shortname |
+      | Dermoscopy basics | DERM1     |
+      | Practice audit    | AUDIT1    |
+      | Unrelated course  | OTHER1    |
+    And the following "local_cpdlog > course cpd" exist:
+      | course | category | hours |
+      | DERM1  | EA       | 2.5   |
     And the following "users" exist:
       | username | firstname | lastname |
       | ann      | Ann       | Archer   |
@@ -25,25 +28,24 @@ Feature: Releasing course completions to CPD logbooks
       | cat  | DERM1  | 12/03/2026 |
       | cat  | AUDIT1 | 12/03/2026 |
 
-  Scenario: Staff see the courses that award CPD, with their hours, category and completions waiting
+  Scenario: Staff see the courses that award CPD, with the hours per category and completions waiting
     Given I log in as "admin"
     When I navigate to "Plugins > Local plugins > CPD logbook > CPD courses" in site administration
     Then the following should exist in the "local-cpdlog-courses" table:
-      | Course            | Hours | Category               | Released | Waiting |
-      | Dermoscopy basics | 2.50  | Educational activities | 0        | 3       |
+      | Course            | CPD awarded                  | Released | Waiting |
+      | Dermoscopy basics | Educational activities: 2.50 | 0        | 3       |
     And I should not see "Practice audit"
     And I should not see "Unrelated course"
 
-  Scenario: A manager sets a course's CPD hours and category in its settings
+  Scenario: A manager sets a course's CPD hours per category in its settings
     Given I am on the "Practice audit" "course editing" page logged in as "admin"
     When I set the following fields to these values:
-      | CPD hours    | 1.5                             |
-      | CPD category | Reviewing performance (RP)      |
+      | CPD hours (Reviewing performance) | 1.5 |
     And I press "Save and display"
     And I navigate to "Plugins > Local plugins > CPD logbook > CPD courses" in site administration
     Then the following should exist in the "local-cpdlog-courses" table:
-      | Course         | Hours | Category              | Waiting |
-      | Practice audit | 1.50  | Reviewing performance | 1       |
+      | Course         | CPD awarded                 | Waiting |
+      | Practice audit | Reviewing performance: 1.50 | 1       |
 
   Scenario: An approver excludes one member, releases the others, then releases the excluded member
     Given I log in as "admin"

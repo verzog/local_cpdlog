@@ -9,10 +9,14 @@ Feature: Upcoming CPD on the logbook
       | username | firstname | lastname | email               |
       | member1  | Member    | One      | member1@example.com |
     And the following "courses" exist:
-      | fullname          | shortname | startdate      | customfield_cpdlog_hours |
-      | Dermoscopy basics | DERM      | ##+10 days##   | 2.5                      |
-      | Practice audit    | AUDIT     | ##+5 days##    | 1                        |
-      | Unrelated course  | OTHER     | ##+5 days##    |                          |
+      | fullname          | shortname | startdate      |
+      | Dermoscopy basics | DERM      | ##+10 days##   |
+      | Practice audit    | AUDIT     | ##+5 days##    |
+      | Unrelated course  | OTHER     | ##+5 days##    |
+    And the following "local_cpdlog > course cpd" exist:
+      | course | category | hours |
+      | DERM   | EA       | 2.5   |
+      | AUDIT  | EA       | 1     |
     And the following "course enrolments" exist:
       | user    | course | role    |
       | member1 | DERM   | student |

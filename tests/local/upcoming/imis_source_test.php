@@ -314,11 +314,14 @@ final class imis_source_test extends \advanced_testcase
      */
     public function test_both_sources_and_link(): void {
         $this->setAdminUser();
+        $eafield = 'customfield_' . \local_cpdlog\local\course_cpd::field_shortname(
+            \local_cpdlog\persistent\category::get_record(['shortname' => 'EA'])
+        );
         $course = $this->getDataGenerator()->create_course([
             'fullname' => 'Dermoscopy basics',
             'startdate' => (new \DateTimeImmutable('today', \core_date::get_user_timezone_object()))->modify('+4 days')
                 ->getTimestamp(),
-            'customfield_cpdlog_hours' => 2,
+            $eafield => 2,
         ]);
         $this->getDataGenerator()->enrol_user($this->member->id, $course->id);
         $this->imis([self::event('E1', self::day(3)), self::event('E2', self::day(5))], [

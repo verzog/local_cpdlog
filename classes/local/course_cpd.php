@@ -540,16 +540,15 @@ final class course_cpd
         // Create the new per-category fields before moving values into them.
         self::setup_fields();
         if ($oldhours) {
-            $newfields = self::get_hours_fields();
             foreach ($DB->get_records('customfield_data', ['fieldid' => $oldhours->get('id')]) as $data) {
                 $hours = round((float) $data->decvalue, 2);
                 if ($hours < 0.01) {
                     continue;
                 }
                 $category = self::migrate_category_for((int) $data->instanceid, $oldcategory);
-                $field = $category ? ($newfields[(int) $category->get('id')] ?? null) : null;
-                if ($field) {
-                    self::set_course_hours((int) $data->instanceid, $field, $hours);
+                if ($category) {
+                    // The field is created on demand for a disabled category too, so no hours are lost.
+                    self::set_course_hours((int) $data->instanceid, self::ensure_hours_field($category), $hours);
                 }
             }
         }
@@ -561,11 +560,38 @@ final class course_cpd
     }
 
     /**
+     * Returns a category's "CPD hours" course custom field, creating it if it does not exist yet,
+     * even for a disabled category. Used so migration never drops a course's configured hours.
+     *
+     * @param category $category The CPD category.
+     * @return field_controller
+     */
+    private static function ensure_hours_field(category $category): field_controller {
+        $fields = self::get_hours_fields();
+        $id = (int) $category->get('id');
+        if (isset($fields[$id])) {
+            return $fields[$id];
+        }
+        $handler = self::handler();
+        $cfcategoryid = null;
+        foreach ($handler->get_categories_with_fields() as $cfcategory) {
+            if ($cfcategory->get('name') === get_string('pluginname', 'local_cpdlog')) {
+                $cfcategoryid = (int) $cfcategory->get('id');
+            }
+        }
+        $cfcategoryid = $cfcategoryid ?? $handler->create_category(get_string('pluginname', 'local_cpdlog'));
+        $name = get_string('coursefield:hoursfor', 'local_cpdlog', str_replace(["\r", "\n"], ' ', $category->get('name')));
+        self::create_hours_field(category_controller::create($cfcategoryid), $category, $name);
+        return self::get_hours_fields()[$id];
+    }
+
+    /**
      * Works out which category a course's old single award belonged to, during migration.
      *
      * @param int $courseid The course.
      * @param field_controller|null $oldcategory The old "CPD category" select field, if any.
-     * @return category|null The chosen enabled category, the default, or the first enabled; null if none.
+     * @return category|null The course's chosen category (even if now disabled), else the default or
+     *                       first enabled, else any category; null only if none exist at all.
      */
     private static function migrate_category_for(int $courseid, ?field_controller $oldcategory): ?category {
         $shortname = '';
@@ -578,14 +604,23 @@ final class course_cpd
                 }
             }
         }
+        // The course's own choice wins, even if the category is now disabled, so its hours are kept.
+        if ($shortname !== '' && ($category = category::get_record(['shortname' => $shortname]))) {
+            return $category;
+        }
         $default = (string) get_config('local_cpdlog', 'completioncategory');
-        foreach ([$shortname, $default, 'EA'] as $candidate) {
+        foreach ([$default, 'EA'] as $candidate) {
             if ($candidate !== '' && ($category = category::get_record(['shortname' => $candidate, 'enabled' => 1]))) {
                 return $category;
             }
         }
-        $categories = category::get_records(['enabled' => 1], 'sortorder', 'ASC', 0, 1);
-        return $categories ? reset($categories) : null;
+        $enabled = category::get_records(['enabled' => 1], 'sortorder', 'ASC', 0, 1);
+        if ($enabled) {
+            return reset($enabled);
+        }
+        // No category is enabled: keep the hours against any category, so re-enabling one restores them.
+        $any = category::get_records([], 'sortorder', 'ASC', 0, 1);
+        return $any ? reset($any) : null;
     }
 
     /**

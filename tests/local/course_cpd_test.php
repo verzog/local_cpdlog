@@ -477,6 +477,35 @@ final class course_cpd_test extends \advanced_testcase
     }
 
     /**
+     * Upgrading keeps a course's hours even when its chosen category is disabled: the value is placed
+     * in that category's field and awards again once the category is re-enabled.
+     */
+    public function test_migrate_preserves_disabled_category(): void {
+        course_cpd::remove_fields();
+        $rp = category::get_record(['shortname' => 'RP']);
+        $rp->set('enabled', 0);
+        $rp->update();
+        $this->create_old_fields();
+        $this->setAdminUser();
+        $course = $this->getDataGenerator()->create_course([
+            'customfield_cpdlog_hours' => 2,
+            'customfield_cpdlog_category' => self::old_option('RP'),
+        ]);
+
+        course_cpd::migrate_single_category();
+
+        // The disabled category awards nothing yet, but its hours were kept and return once re-enabled.
+        $this->assertSame([], course_cpd::get_course_awards((int) $course->id));
+        $rp = category::get_record(['shortname' => 'RP']);
+        $rp->set('enabled', 1);
+        $rp->update();
+        $awards = course_cpd::get_course_awards((int) $course->id);
+        $this->assertCount(1, $awards);
+        $this->assertSame('RP', $awards[0]->category->get('shortname'));
+        $this->assertEquals(2, $awards[0]->hours);
+    }
+
+    /**
      * Creates the old single "CPD hours" (number) and "CPD category" (select) course fields, as the
      * plugin made them before course CPD became multi-category.
      */

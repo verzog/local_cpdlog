@@ -286,14 +286,16 @@ rights can copy the starting reports or build new ones from these sources.
 Moodle courses can award CPD when members complete them, but nothing reaches a logbook until an
 approver releases it:
 
-1. In a course's settings, under _CPD logbook_, a manager sets **CPD hours** and, optionally,
-   **CPD category**. These fields are locked, so only managers can change them. Courses with no
-   category use _Settings > Default category for course CPD_.
+1. In a course's settings, under _CPD logbook_, a manager sets **CPD hours (<category>)** for each
+   CPD category the course awards — for example _CPD hours (Educational Activities)_,
+   _(Reviewing Performance)_ and _(Measuring Outcomes)_. A course can award several categories at
+   once; leave a category blank, or 0, for none. These fields are locked, so only managers can
+   change them, and the plugin keeps one per CPD category.
 2. When members complete the course (by Moodle course completion), they wait on the course's
    release checklist. Past completions are included.
 3. An approver (`local/cpdlog:approve`) opens _CPD courses_, follows _Release completions_ for a
    course, ticks members (or uses the select-all box) and presses **Release to CPD logbooks**. Each
-   member gets an approved entry for the course's hours, dated on their completion date, with the
+   member gets one approved entry per awarded category, dated on their completion date, with the
    approver recorded as its reviewer, and is notified.
 4. To keep someone's completion out of their logbook, tick them and press **Exclude**. Excluded
    members are listed below the checklist with who excluded them and when, and can still be
