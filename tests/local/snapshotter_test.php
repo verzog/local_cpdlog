@@ -188,6 +188,25 @@ final class snapshotter_test extends \advanced_testcase
     }
 
     /**
+     * Two certifications of the same member, however close in time, stay separate records: each keeps
+     * its own categories and total, and neither overwrites the other (the batch id, not the second it
+     * fell in, identifies a certification).
+     */
+    public function test_certifications_stay_separate(): void {
+        $this->approve('EA', 16);
+        snapshotter::snapshot_member((int) $this->member->id, $this->periodid, snapshot::REASON_MANUAL);
+        snapshotter::snapshot_member((int) $this->member->id, $this->periodid, snapshot::REASON_MANUAL);
+
+        $this->assertSame(2, snapshotter::count_snapshots($this->periodid));
+        $events = snapshotter::get_snapshots($this->periodid);
+        $this->assertCount(2, $events);
+        foreach ($events as $event) {
+            $this->assertEqualsWithDelta(16.0, $event->total, 0.001);
+            $this->assertCount(1, $event->lines);
+        }
+    }
+
+    /**
      * Deleting a member's CPD data removes their snapshots too (decision 27 follows decision 12).
      */
     public function test_deleted_with_member(): void {

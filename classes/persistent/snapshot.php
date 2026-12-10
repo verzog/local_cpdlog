@@ -72,6 +72,9 @@ class snapshot extends \core\persistent
                 'type' => PARAM_ALPHA,
                 'choices' => self::REASONS,
             ],
+            'batchid' => [
+                'type' => PARAM_ALPHANUMEXT,
+            ],
         ];
     }
 

@@ -42,8 +42,10 @@ final class snapshotter
     /**
      * Freezes a member's approved CPD in a period: one snapshot row per category with approved hours.
      *
-     * A category the member had no approved hours in is left out, and reads as zero. Writing all the
-     * rows of one certification is wrapped in a transaction, so a member is never half-certified.
+     * A category the member had no approved hours in is left out, and reads as zero. Every row of one
+     * certification shares a freshly generated batch id, so the certification is one record however
+     * its rows fall across a second boundary, and two certifications are never merged. Writing the
+     * rows is wrapped in a transaction, so a member is never half-certified.
      *
      * @param int $userid The member.
      * @param int $periodid The period.
@@ -53,6 +55,7 @@ final class snapshotter
     public static function snapshot_member(int $userid, int $periodid, string $reason): int {
         global $DB;
         $approved = progress::get_hours_by_category($userid, $periodid)['approved'];
+        $batchid = str_replace('-', '', \core\uuid::generate());
         $written = 0;
         $transaction = $DB->start_delegated_transaction();
         foreach ($approved as $categoryid => $hours) {
@@ -65,6 +68,7 @@ final class snapshotter
                 'categoryid' => (int) $categoryid,
                 'hours' => $hours,
                 'reason' => $reason,
+                'batchid' => $batchid,
             ]))->create();
             $written++;
         }
@@ -118,23 +122,22 @@ final class snapshotter
     public static function get_snapshots(int $periodid): array {
         global $DB;
         $names = \core_user\fields::for_name()->get_sql('u', true);
-        $sql = "SELECT s.id, s.userid, s.categoryid, s.hours, s.reason, s.timecreated {$names->selects}
+        $sql = "SELECT s.id, s.userid, s.categoryid, s.hours, s.reason, s.batchid, s.timecreated {$names->selects}
                   FROM {" . snapshot::TABLE . "} s
                   JOIN {user} u ON u.id = s.userid
                  WHERE s.periodid = :periodid
-              ORDER BY s.timecreated DESC, u.lastname, u.firstname, s.userid, s.categoryid";
+              ORDER BY s.timecreated DESC, u.lastname, u.firstname, s.userid, s.batchid, s.categoryid";
         $events = [];
         foreach ($DB->get_records_sql($sql, $names->params + ['periodid' => $periodid]) as $row) {
-            $key = $row->userid . ':' . $row->timecreated . ':' . $row->reason;
-            if (!isset($events[$key])) {
+            if (!isset($events[$row->batchid])) {
                 $event = clone $row;
                 unset($event->id, $event->categoryid, $event->hours);
                 $event->lines = [];
                 $event->total = 0.0;
-                $events[$key] = $event;
+                $events[$row->batchid] = $event;
             }
-            $events[$key]->lines[(int) $row->categoryid] = (float) $row->hours;
-            $events[$key]->total += (float) $row->hours;
+            $events[$row->batchid]->lines[(int) $row->categoryid] = (float) $row->hours;
+            $events[$row->batchid]->total += (float) $row->hours;
         }
         return array_values($events);
     }
@@ -143,15 +146,11 @@ final class snapshotter
      * Counts the certifications recorded for a period.
      *
      * @param int $periodid The period.
-     * @return int How many distinct certifications (member and moment) the period has.
+     * @return int How many distinct certifications (one per freeze of one member) the period has.
      */
     public static function count_snapshots(int $periodid): int {
         global $DB;
-        $sql = 'SELECT COUNT(1)
-                  FROM (SELECT userid, timecreated, reason
-                          FROM {' . snapshot::TABLE . '}
-                         WHERE periodid = :periodid
-                      GROUP BY userid, timecreated, reason) grouped';
+        $sql = 'SELECT COUNT(DISTINCT batchid) FROM {' . snapshot::TABLE . '} WHERE periodid = :periodid';
         return (int) $DB->count_records_sql($sql, ['periodid' => $periodid]);
     }
 }

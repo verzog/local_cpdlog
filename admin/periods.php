@@ -60,16 +60,21 @@ if ($action !== '') {
     require_sesskey();
     if ($action === 'delete') {
         $period->delete();
+    } else if ($action === 'close' && !$period->is_closed()) {
+        // Closing a period freezes every member's CPD into a compliance snapshot (decision 27). The
+        // close and the snapshots commit together, so an interrupted close rolls back and a retry
+        // runs it again rather than leaving a closed period with only some members certified.
+        $transaction = $DB->start_delegated_transaction();
+        $period->set('status', period::STATUS_CLOSED);
+        $period->update();
+        $certified = snapshotter::snapshot_period($id, snapshot::REASON_PERIODCLOSE);
+        $transaction->allow_commit();
+        redirect($url, get_string('snapshot:closed', 'local_cpdlog', $certified), null,
+            \core\output\notification::NOTIFY_SUCCESS);
     } else {
-        $wasclosed = $period->is_closed();
+        // Reopening, or closing a period that is already closed.
         $period->set('status', $action === 'close' ? period::STATUS_CLOSED : period::STATUS_OPEN);
         $period->update();
-        // Closing a period freezes every member's CPD into a compliance snapshot (decision 27).
-        if ($action === 'close' && !$wasclosed) {
-            $certified = snapshotter::snapshot_period($id, snapshot::REASON_PERIODCLOSE);
-            redirect($url, get_string('snapshot:closed', 'local_cpdlog', $certified), null,
-                \core\output\notification::NOTIFY_SUCCESS);
-        }
     }
     redirect($url, get_string('changessaved'), null, \core\output\notification::NOTIFY_SUCCESS);
 }
