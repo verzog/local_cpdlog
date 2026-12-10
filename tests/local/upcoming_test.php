@@ -25,6 +25,7 @@
 namespace local_cpdlog\local;
 
 use local_cpdlog\local\upcoming\moodle_source;
+use local_cpdlog\persistent\category;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
@@ -68,6 +69,7 @@ final class upcoming_test extends \advanced_testcase
 
         // The CPD fields are locked, so only someone who may change locked fields (here the admin) sets them.
         $this->setAdminUser();
+        $eafield = 'customfield_' . course_cpd::field_shortname(category::get_record(['shortname' => 'EA']));
         $courses = [
             'enrolled' => ['startdate' => self::sydney('2026-03-11'), 'hours' => 2.5],
             'open' => ['startdate' => self::sydney('2026-03-06'), 'hours' => 1, 'category' => $other->id],
@@ -79,7 +81,7 @@ final class upcoming_test extends \advanced_testcase
                 'fullname' => ucfirst($name) . ' course',
                 'startdate' => $settings['startdate'],
                 'visible' => $settings['visible'] ?? 1,
-                'customfield_' . course_cpd::FIELD_HOURS => $settings['hours'],
+                $eafield => $settings['hours'],
             ];
             if (isset($settings['category'])) {
                 $record['category'] = $settings['category'];
@@ -96,7 +98,7 @@ final class upcoming_test extends \advanced_testcase
             // Visible itself, which a new course in a hidden category is not by default.
             'visible' => 1,
             'startdate' => self::sydney('2026-03-06'),
-            'customfield_' . course_cpd::FIELD_HOURS => 1,
+            $eafield => 1,
         ]);
     }
 

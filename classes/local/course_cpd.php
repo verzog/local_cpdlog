@@ -24,6 +24,8 @@
 
 namespace local_cpdlog\local;
 
+use core_customfield\category_controller;
+use core_customfield\field_controller;
 use local_cpdlog\event\entry_created;
 use local_cpdlog\event\entry_approved;
 use local_cpdlog\persistent\category;
@@ -32,34 +34,32 @@ use local_cpdlog\persistent\entry;
 /**
  * Releases course completions to members' CPD logbooks, as staff choose.
  *
- * A course awards CPD when its "CPD hours" custom field is above zero; its "CPD category" field
- * says which CPD category, falling back to the setting local_cpdlog/completioncategory. Hours above
- * the site's maximum per entry are capped at it.
+ * A course may award CPD in several categories at once. Each enabled CPD category has its own
+ * "CPD hours" course custom field, such as "CPD hours (Educational Activities)"; a course awards
+ * that category's CPD when its field is above zero. So one course can award, for example, 16 hours
+ * in Educational Activities, 4 in Reviewing Performance and 12 in Measuring Outcomes. Hours above
+ * the site's maximum per entry are capped at it, per category.
  *
  * Nothing is added automatically (decision 21). Members who complete such a course wait on the
- * course's release checklist until an approver releases them, which adds an approved entry for
- * those hours at the completion date with the approver as its reviewer, or excludes them, which
+ * course's release checklist until an approver releases them, which adds one approved entry per
+ * awarded category at the completion date with the approver as its reviewer, or excludes them, which
  * keeps them out until someone releases them later. local_cpdlog_completion records each decision,
  * so a completion is released at most once. Completions are held back while a deletion of the
  * member's CPD data is queued, or if they happened before one ran, and wait while no open reporting
  * period covers their date. Approvers get a notice when new completions are waiting. The setting
  * local_cpdlog/completionenabled switches it all off.
  *
- * The two custom fields belong to the "CPD logbook" course custom field category. The options of
- * the category field list every CPD category in creation order, as "Name (SHORTNAME)", and only ever
- * grow, because Moodle stores the chosen option's position: categories are disabled, never deleted,
- * so each position keeps meaning the same category.
+ * The "CPD hours" fields belong to the "CPD logbook" course custom field category. There is one per
+ * enabled CPD category, keyed by the category's id so a rename never loses a course's value, and they
+ * only ever grow: a category is disabled, never deleted, so its field is kept but stops awarding.
  */
 final class course_cpd
 {
     /** @var string The log of completions that created an entry. */
     const TABLE = 'local_cpdlog_completion';
 
-    /** @var string Short name of the course custom field holding the CPD hours. */
-    const FIELD_HOURS = 'cpdlog_hours';
-
-    /** @var string Short name of the course custom field holding the CPD category. */
-    const FIELD_CATEGORY = 'cpdlog_category';
+    /** @var string Prefix of the per-category "CPD hours" course custom field short names, then the category id. */
+    const FIELD_PREFIX = 'cpdlog_hours_c';
 
     /** @var string A completion released to the member's logbook as an approved entry. */
     const STATUS_RELEASED = 'released';
@@ -89,12 +89,12 @@ final class course_cpd
     }
 
     /**
-     * Returns one of the plugin's course custom fields, if it exists.
+     * Returns one course custom field by its short name, if it exists.
      *
-     * @param string $shortname FIELD_HOURS or FIELD_CATEGORY.
-     * @return \core_customfield\field_controller|null
+     * @param string $shortname The field short name.
+     * @return field_controller|null
      */
-    public static function get_field(string $shortname): ?\core_customfield\field_controller {
+    public static function get_field(string $shortname): ?field_controller {
         foreach (self::handler()->get_categories_with_fields() as $category) {
             foreach ($category->get_fields() as $field) {
                 if ($field->get('shortname') === $shortname) {
@@ -106,182 +106,185 @@ final class course_cpd
     }
 
     /**
-     * Creates the "CPD logbook" course custom fields if they are missing, and refreshes the category options.
+     * Returns the short name of a category's "CPD hours" course custom field.
+     *
+     * @param category $category The CPD category.
+     * @return string
+     */
+    public static function field_shortname(category $category): string {
+        return self::FIELD_PREFIX . (int) $category->get('id');
+    }
+
+    /**
+     * Returns the "CPD hours" course custom fields, one per category, keyed by CPD category id.
+     *
+     * @return field_controller[]
+     */
+    public static function get_hours_fields(): array {
+        $fields = [];
+        $pattern = '/^' . preg_quote(self::FIELD_PREFIX, '/') . '(\d+)$/';
+        foreach (self::handler()->get_categories_with_fields() as $category) {
+            foreach ($category->get_fields() as $field) {
+                if (preg_match($pattern, (string) $field->get('shortname'), $match)) {
+                    $fields[(int) $match[1]] = $field;
+                }
+            }
+        }
+        return $fields;
+    }
+
+    /**
+     * Returns the ids of the enabled categories' "CPD hours" course custom fields, for finding
+     * courses that award CPD. Disabled categories' fields are left out, as they award nothing.
+     *
+     * @return int[]
+     */
+    public static function hours_field_ids(): array {
+        $enabled = array_map('intval', array_keys(category::get_records(['enabled' => 1], 'id')));
+        $ids = [];
+        foreach (self::get_hours_fields() as $categoryid => $field) {
+            if (in_array($categoryid, $enabled, true)) {
+                $ids[] = (int) $field->get('id');
+            }
+        }
+        return $ids;
+    }
+
+    /**
+     * Creates the "CPD logbook" course custom field category if it is missing, and a "CPD hours"
+     * field for every enabled CPD category.
      *
      * Safe to run more than once.
      */
     public static function setup_fields(): void {
         $handler = self::handler();
-        if (!self::get_field(self::FIELD_HOURS) || !self::get_field(self::FIELD_CATEGORY)) {
-            $categoryid = null;
-            foreach ($handler->get_categories_with_fields() as $category) {
-                if ($category->get('name') === get_string('pluginname', 'local_cpdlog')) {
-                    $categoryid = (int) $category->get('id');
-                }
-            }
-            $categoryid = $categoryid ?? $handler->create_category(get_string('pluginname', 'local_cpdlog'));
-            $category = \core_customfield\category_controller::create($categoryid);
-            // Locked, so only users who may change locked fields (managers) set them; shown on course listings.
-            $common = ['required' => 0, 'uniquevalues' => 0, 'locked' => 1, 'visibility' => 2];
-            if (!self::get_field(self::FIELD_HOURS)) {
-                self::create_field($category, 'number', self::FIELD_HOURS, 'coursefield:hours', $common + [
-                    'defaultvalue' => '',
-                    'minimumvalue' => '0',
-                    'maximumvalue' => '',
-                    'decimalplaces' => 2,
-                    'display' => '{value}',
-                    'displaywhenzero' => 0,
-                ]);
-            }
-            if (!self::get_field(self::FIELD_CATEGORY)) {
-                self::create_field($category, 'select', self::FIELD_CATEGORY, 'coursefield:category', $common + [
-                    'options' => self::category_options(''),
-                    'defaultvalue' => '',
-                ]);
+        $found = false;
+        foreach ($handler->get_categories_with_fields() as $cfcategory) {
+            if ($cfcategory->get('name') === get_string('pluginname', 'local_cpdlog')) {
+                $found = true;
             }
         }
-        self::sync_category_options();
+        if (!$found) {
+            $handler->create_category(get_string('pluginname', 'local_cpdlog'));
+        }
+        self::sync_fields();
     }
 
     /**
-     * Removes the two course custom fields, with every course's values, and their category if it is
-     * then empty. Used when the plugin is uninstalled.
+     * Creates a "CPD hours" field for any enabled CPD category that has none, and keeps each field's
+     * name in step with its category. Called after CPD categories are added, renamed or enabled.
+     *
+     * Fields of disabled categories are kept, so no course loses a value and no field is reused.
+     */
+    public static function sync_fields(): void {
+        $handler = self::handler();
+        $cfcategoryid = null;
+        foreach ($handler->get_categories_with_fields() as $cfcategory) {
+            if ($cfcategory->get('name') === get_string('pluginname', 'local_cpdlog')) {
+                $cfcategoryid = (int) $cfcategory->get('id');
+            }
+        }
+        if ($cfcategoryid === null) {
+            return;
+        }
+        $cfcategory = category_controller::create($cfcategoryid);
+        $fields = self::get_hours_fields();
+        foreach (category::get_records(['enabled' => 1], 'sortorder') as $category) {
+            $name = get_string('coursefield:hoursfor', 'local_cpdlog', str_replace(["\r", "\n"], ' ', $category->get('name')));
+            $existing = $fields[(int) $category->get('id')] ?? null;
+            if ($existing) {
+                if ($existing->get('name') !== $name) {
+                    $existing->set('name', $name);
+                    $existing->save();
+                }
+            } else {
+                self::create_hours_field($cfcategory, $category, $name);
+            }
+        }
+    }
+
+    /**
+     * Removes every "CPD hours" field, with every course's values, and the "CPD logbook" field
+     * category if it is then empty. Used when the plugin is uninstalled.
      */
     public static function remove_fields(): void {
         $handler = self::handler();
-        foreach ([self::FIELD_HOURS, self::FIELD_CATEGORY] as $shortname) {
-            if ($field = self::get_field($shortname)) {
-                $handler->delete_field_configuration($field);
-            }
+        foreach (self::get_hours_fields() as $field) {
+            $handler->delete_field_configuration($field);
         }
-        foreach ($handler->get_categories_with_fields() as $category) {
-            if ($category->get('name') === get_string('pluginname', 'local_cpdlog') && !$category->get_fields()) {
-                $handler->delete_category($category);
+        foreach ($handler->get_categories_with_fields() as $cfcategory) {
+            if ($cfcategory->get('name') === get_string('pluginname', 'local_cpdlog') && !$cfcategory->get_fields()) {
+                $handler->delete_category($cfcategory);
             }
         }
     }
 
     /**
-     * Creates one course custom field.
+     * Creates one "CPD hours" course custom field for a CPD category.
      *
-     * @param \core_customfield\category_controller $category The custom field category.
-     * @param string $type The field type.
-     * @param string $shortname The field short name.
-     * @param string $string The string identifier of its name; the description is '<string>_desc'.
-     * @param array $configdata The field configuration.
+     * @param category_controller $cfcategory The "CPD logbook" custom field category.
+     * @param category $category The CPD category the field awards.
+     * @param string $name The field's display name.
      */
-    private static function create_field(
-        \core_customfield\category_controller $category,
-        string $type,
-        string $shortname,
-        string $string,
-        array $configdata
-    ): void {
-        $field = \core_customfield\field_controller::create(0, (object) ['type' => $type], $category);
-        $category->get_handler()->save_field_configuration($field, (object) [
-            'name' => get_string($string, 'local_cpdlog'),
-            'shortname' => $shortname,
-            'description' => get_string($string . '_desc', 'local_cpdlog'),
+    private static function create_hours_field(category_controller $cfcategory, category $category, string $name): void {
+        $field = field_controller::create(0, (object) ['type' => 'number'], $cfcategory);
+        $cfcategory->get_handler()->save_field_configuration($field, (object) [
+            'name' => $name,
+            'shortname' => self::field_shortname($category),
+            'description' => get_string('coursefield:hoursfor_desc', 'local_cpdlog'),
             'descriptionformat' => FORMAT_HTML,
-            'configdata' => $configdata,
+            // Locked, so only users who may change locked fields (managers) set them; shown on course listings.
+            'configdata' => [
+                'required' => 0,
+                'uniquevalues' => 0,
+                'locked' => 1,
+                'visibility' => 2,
+                'defaultvalue' => '',
+                'minimumvalue' => '0',
+                'maximumvalue' => '',
+                'decimalplaces' => 2,
+                'display' => '{value}',
+                'displaywhenzero' => 0,
+            ],
         ]);
     }
 
     /**
-     * Returns the category field's options: every CPD category in creation order, one per line.
-     *
-     * Existing options keep their position. Categories are only ever disabled, so the list only grows.
-     *
-     * @param string $current The options the field has now.
-     * @return string
-     */
-    private static function category_options(string $current): string {
-        $lines = [];
-        foreach (category::get_records([], 'id') as $category) {
-            $lines[] = str_replace(["\r", "\n"], ' ', $category->get('name')) . ' (' . $category->get('shortname') . ')';
-        }
-        // Keep any extra lines someone added by hand, so no stored position changes meaning.
-        $existing = preg_split("/\s*\n\s*/", trim($current), -1, PREG_SPLIT_NO_EMPTY);
-        return implode("\n", $lines + $existing);
-    }
-
-    /**
-     * Refreshes the category field's options after CPD categories are added or renamed.
-     */
-    public static function sync_category_options(): void {
-        $field = self::get_field(self::FIELD_CATEGORY);
-        if (!$field) {
-            return;
-        }
-        $current = (string) $field->get_configdata_property('options');
-        $options = self::category_options($current);
-        if ($options !== $current) {
-            $configdata = $field->get('configdata');
-            $configdata['options'] = $options;
-            $field->set('configdata', json_encode($configdata));
-            $field->save();
-        }
-    }
-
-    /**
-     * Returns the CPD a course awards, or null if it awards none.
+     * Returns the CPD a course awards, one entry per enabled category whose hours are above zero.
      *
      * @param int $courseid The course.
-     * @return \stdClass|null hours (float) and category (an enabled category).
+     * @return \stdClass[] One per awarded category, in category order: category (an enabled category)
+     *                     and hours (float, capped at the site maximum). Empty when the course awards none.
      */
-    public static function get_course_cpd(int $courseid): ?\stdClass {
-        $hours = 0.0;
-        $shortname = '';
+    public static function get_course_awards(int $courseid): array {
+        $fields = self::get_hours_fields();
+        if (!$fields) {
+            return [];
+        }
+        $categorybyfield = [];
+        foreach ($fields as $categoryid => $field) {
+            $categorybyfield[(int) $field->get('id')] = $categoryid;
+        }
+        $max = entry_manager::get_max_hours();
+        $awards = [];
         foreach (self::handler()->get_instance_data($courseid, true) as $data) {
-            $field = $data->get_field()->get('shortname');
-            if ($field === self::FIELD_HOURS) {
-                $hours = round((float) $data->get_value(), 2);
-            } else if ($field === self::FIELD_CATEGORY) {
-                $label = (string) $data->export_value();
-                if (preg_match('/\(([^()]+)\)$/', $label, $match)) {
-                    $shortname = $match[1];
-                }
+            $fieldid = (int) $data->get_field()->get('id');
+            if (!isset($categorybyfield[$fieldid])) {
+                continue;
             }
-        }
-        if ($hours < 0.01) {
-            return null;
-        }
-        // No more than an entry may claim, as for entries members log.
-        $hours = min($hours, entry_manager::get_max_hours());
-        return (object) ['hours' => $hours, 'category' => self::resolve_category($shortname)];
-    }
-
-    /**
-     * Returns the enabled category with this short name, or the default category for course CPD.
-     *
-     * @param string $shortname The chosen category's short name, or ''.
-     * @return category
-     */
-    public static function resolve_category(string $shortname): category {
-        $default = (string) get_config('local_cpdlog', 'completioncategory');
-        foreach ([$shortname, $default, 'EA'] as $candidate) {
-            if ($candidate !== '' && ($category = category::get_record(['shortname' => $candidate, 'enabled' => 1]))) {
-                return $category;
+            $hours = round((float) $data->get_value(), 2);
+            if ($hours < 0.01) {
+                continue;
             }
+            $category = category::get_record(['id' => $categorybyfield[$fieldid], 'enabled' => 1]);
+            if (!$category) {
+                continue;
+            }
+            // No more than an entry may claim, as for entries members log.
+            $awards[] = (object) ['category' => $category, 'hours' => min($hours, $max)];
         }
-        $categories = category::get_records(['enabled' => 1], 'sortorder', 'ASC', 0, 1);
-        if (!$categories) {
-            throw new \moodle_exception('invalidrecord', 'error', '', category::TABLE);
-        }
-        return reset($categories);
-    }
-
-    /**
-     * Returns the categories offered for the default course CPD category setting.
-     *
-     * @return string[] Category names keyed by short name.
-     */
-    public static function get_category_choices(): array {
-        $choices = [];
-        foreach (category::get_records(['enabled' => 1], 'sortorder') as $category) {
-            $choices[$category->get('shortname')] = format_string($category->get('name'));
-        }
-        return $choices;
+        usort($awards, static fn($a, $b) => $a->category->get('sortorder') <=> $b->category->get('sortorder'));
+        return $awards;
     }
 
     /**
@@ -349,30 +352,34 @@ final class course_cpd
      */
     public static function count_waiting(): array {
         global $DB;
-        $field = self::get_field(self::FIELD_HOURS);
-        if (!$field) {
+        $fieldids = self::hours_field_ids();
+        if (!$fieldids) {
             return [];
         }
+        [$insql, $params] = $DB->get_in_or_equal($fieldids, SQL_PARAMS_NAMED, 'field');
         $sql = 'SELECT cc.course, COUNT(1) AS waiting
                   FROM {course_completions} cc
-                  JOIN {customfield_data} d ON d.instanceid = cc.course AND d.fieldid = :fieldid AND d.decvalue > 0
                   JOIN {user} u ON u.id = cc.userid AND u.deleted = 0
                  WHERE cc.timecompleted > 0
+                   AND EXISTS (SELECT 1 FROM {customfield_data} d
+                                WHERE d.instanceid = cc.course AND d.fieldid ' . $insql . ' AND d.decvalue > 0)
                    AND NOT EXISTS (SELECT 1 FROM {' . self::TABLE . '} l WHERE l.userid = cc.userid AND l.courseid = cc.course)
                    AND NOT EXISTS (SELECT 1 FROM {' . data_deleter::TABLE . '} x
                                     WHERE x.userid = cc.userid
                                       AND (x.status = :queued OR (x.status = :done AND x.timecompleted >= cc.timecompleted)))
               GROUP BY cc.course';
-        $params = ['fieldid' => $field->get('id'), 'queued' => data_deleter::STATUS_QUEUED, 'done' => data_deleter::STATUS_DONE];
+        $params += ['queued' => data_deleter::STATUS_QUEUED, 'done' => data_deleter::STATUS_DONE];
         return array_map('intval', $DB->get_records_sql_menu($sql, $params));
     }
 
     /**
-     * Releases a member's completion of a course to their logbook as an approved entry.
+     * Releases a member's completion of a course to their logbook as an approved entry per awarded
+     * category.
      *
-     * The staff member releasing it is recorded as its reviewer, and the member is told. Runs under
-     * the per-member lock that queuing a deletion of their CPD data takes. A member excluded earlier
-     * can be released.
+     * The staff member releasing it is recorded as each entry's reviewer, and the member is told. Runs
+     * under the per-member lock that queuing a deletion of their CPD data takes. A member excluded
+     * earlier can be released. Each category's entry is keyed by the category, so a category added to
+     * the course after an earlier release is never a reason to import its hours twice.
      *
      * @param int $userid The member.
      * @param int $courseid The course.
@@ -385,9 +392,9 @@ final class course_cpd
         if (!self::is_enabled()) {
             return 'skipped';
         }
-        $cpd = self::get_course_cpd($courseid);
+        $awards = self::get_course_awards($courseid);
         $timecompleted = (int) $DB->get_field('course_completions', 'timecompleted', ['userid' => $userid, 'course' => $courseid]);
-        if (!$cpd || !$timecompleted) {
+        if (!$awards || !$timecompleted) {
             return 'skipped';
         }
         $lock = \core\lock\lock_config::get_lock_factory(data_deleter::LOCK_TYPE)
@@ -395,14 +402,10 @@ final class course_cpd
         if (!$lock) {
             return 'skipped';
         }
+        $created = [];
         try {
             $log = $DB->get_record(self::TABLE, ['userid' => $userid, 'courseid' => $courseid]);
-            $ref = 'completion:' . $courseid . ':' . $userid;
-            $entryparams = ['source' => entry::SOURCE_MOODLE, 'ref' => $ref];
-            if (
-                ($log && $log->status === self::STATUS_RELEASED)
-                || entry::record_exists_select('source = :source AND externalref = :ref', $entryparams)
-            ) {
+            if ($log && $log->status === self::STATUS_RELEASED) {
                 return 'exists';
             }
             if (self::blocked_by_deletion($userid, $timecompleted)) {
@@ -416,28 +419,42 @@ final class course_cpd
             $course = $DB->get_record('course', ['id' => $courseid], 'id, fullname', MUST_EXIST);
 
             $now = time();
+            $firstentryid = null;
             $transaction = $DB->start_delegated_transaction();
-            $entry = (new entry(0, (object) [
-                'userid' => $userid,
-                'categoryid' => $cpd->category->get('id'),
-                'periodid' => $period->get('id'),
-                'courseid' => $courseid,
-                'coursename' => $course->fullname,
-                'hours' => $cpd->hours,
-                'activitydate' => $timecompleted,
-                'description' => get_string('coursecompleted:description', 'local_cpdlog', $course->fullname),
-                'descriptionformat' => FORMAT_PLAIN,
-                'status' => entry::STATUS_APPROVED,
-                'source' => entry::SOURCE_MOODLE,
-                'externalref' => $ref,
-                'timesubmitted' => $now,
-                'reviewedby' => $staffid,
-                'timereviewed' => $now,
-            ]))->create();
+            foreach ($awards as $award) {
+                $ref = 'completion:' . $courseid . ':' . $userid . ':c' . (int) $award->category->get('id');
+                $existingid = $DB->get_field(entry::TABLE, 'id', [
+                    'source' => entry::SOURCE_MOODLE,
+                    'externalref' => $ref,
+                ], IGNORE_MISSING);
+                if ($existingid) {
+                    $firstentryid = $firstentryid ?? (int) $existingid;
+                    continue;
+                }
+                $entry = (new entry(0, (object) [
+                    'userid' => $userid,
+                    'categoryid' => $award->category->get('id'),
+                    'periodid' => $period->get('id'),
+                    'courseid' => $courseid,
+                    'coursename' => $course->fullname,
+                    'hours' => $award->hours,
+                    'activitydate' => $timecompleted,
+                    'description' => get_string('coursecompleted:description', 'local_cpdlog', $course->fullname),
+                    'descriptionformat' => FORMAT_PLAIN,
+                    'status' => entry::STATUS_APPROVED,
+                    'source' => entry::SOURCE_MOODLE,
+                    'externalref' => $ref,
+                    'timesubmitted' => $now,
+                    'reviewedby' => $staffid,
+                    'timereviewed' => $now,
+                ]))->create();
+                $created[] = $entry;
+                $firstentryid = $firstentryid ?? (int) $entry->get('id');
+            }
             $record = (object) [
                 'userid' => $userid,
                 'courseid' => $courseid,
-                'entryid' => $entry->get('id'),
+                'entryid' => $firstentryid,
                 'status' => self::STATUS_RELEASED,
                 'timecompleted' => $timecompleted,
                 'actionedby' => $staffid,
@@ -450,14 +467,18 @@ final class course_cpd
                 $record->timecreated = $now;
                 $DB->insert_record(self::TABLE, $record);
             }
-            entry_created::create_from_entry($entry)->trigger();
-            entry_approved::create_from_entry($entry)->trigger();
+            foreach ($created as $entry) {
+                entry_created::create_from_entry($entry)->trigger();
+                entry_approved::create_from_entry($entry)->trigger();
+            }
             $transaction->allow_commit();
         } finally {
             $lock->release();
         }
-        notifier::entry_reviewed($entry);
-        return 'released';
+        foreach ($created as $entry) {
+            notifier::entry_reviewed($entry);
+        }
+        return $created ? 'released' : 'exists';
     }
 
     /**
@@ -504,6 +525,85 @@ final class course_cpd
             'done' => data_deleter::STATUS_DONE,
             'completed' => $timecompleted,
         ]);
+    }
+
+    /**
+     * Migrates the old single "CPD hours" and "CPD category" course fields to one "CPD hours" field
+     * per category. Each course that set hours above zero keeps them in its chosen category, or in the
+     * configured default category when none was chosen or it is disabled. The old fields are removed.
+     */
+    public static function migrate_single_category(): void {
+        global $DB;
+        $handler = self::handler();
+        $oldhours = self::get_field('cpdlog_hours');
+        $oldcategory = self::get_field('cpdlog_category');
+        // Create the new per-category fields before moving values into them.
+        self::setup_fields();
+        if ($oldhours) {
+            $newfields = self::get_hours_fields();
+            foreach ($DB->get_records('customfield_data', ['fieldid' => $oldhours->get('id')]) as $data) {
+                $hours = round((float) $data->decvalue, 2);
+                if ($hours < 0.01) {
+                    continue;
+                }
+                $category = self::migrate_category_for((int) $data->instanceid, $oldcategory);
+                $field = $category ? ($newfields[(int) $category->get('id')] ?? null) : null;
+                if ($field) {
+                    self::set_course_hours((int) $data->instanceid, $field, $hours);
+                }
+            }
+        }
+        foreach ([$oldhours, $oldcategory] as $field) {
+            if ($field) {
+                $handler->delete_field_configuration($field);
+            }
+        }
+    }
+
+    /**
+     * Works out which category a course's old single award belonged to, during migration.
+     *
+     * @param int $courseid The course.
+     * @param field_controller|null $oldcategory The old "CPD category" select field, if any.
+     * @return category|null The chosen enabled category, the default, or the first enabled; null if none.
+     */
+    private static function migrate_category_for(int $courseid, ?field_controller $oldcategory): ?category {
+        $shortname = '';
+        if ($oldcategory) {
+            foreach (self::handler()->get_instance_data($courseid, true) as $data) {
+                if ((int) $data->get_field()->get('id') === (int) $oldcategory->get('id')) {
+                    if (preg_match('/\(([^()]+)\)$/', (string) $data->export_value(), $match)) {
+                        $shortname = $match[1];
+                    }
+                }
+            }
+        }
+        $default = (string) get_config('local_cpdlog', 'completioncategory');
+        foreach ([$shortname, $default, 'EA'] as $candidate) {
+            if ($candidate !== '' && ($category = category::get_record(['shortname' => $candidate, 'enabled' => 1]))) {
+                return $category;
+            }
+        }
+        $categories = category::get_records(['enabled' => 1], 'sortorder', 'ASC', 0, 1);
+        return $categories ? reset($categories) : null;
+    }
+
+    /**
+     * Sets a course's value for one "CPD hours" custom field, during migration.
+     *
+     * @param int $courseid The course.
+     * @param field_controller $field The field.
+     * @param float $hours The hours to store.
+     */
+    private static function set_course_hours(int $courseid, field_controller $field, float $hours): void {
+        foreach (self::handler()->get_instance_data($courseid, true) as $data) {
+            if ((int) $data->get_field()->get('id') === (int) $field->get('id')) {
+                $data->set('value', (string) $hours);
+                $data->set('decvalue', $hours);
+                $data->save();
+                return;
+            }
+        }
     }
 
     /**

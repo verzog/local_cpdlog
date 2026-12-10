@@ -24,6 +24,7 @@
 
 namespace local_cpdlog\local;
 
+use core_customfield\field_controller;
 use local_cpdlog\persistent\category;
 use local_cpdlog\persistent\entry;
 use local_cpdlog\task\notify_completions_waiting;
@@ -71,34 +72,29 @@ final class course_cpd_test extends \advanced_testcase
     }
 
     /**
-     * Returns the category field's option position for a category, as stored on a course.
+     * Returns the "CPD hours" course custom field of a CPD category.
      *
-     * @param string $shortname The category short name.
-     * @return int
+     * @param string $shortname The CPD category short name.
+     * @return field_controller
      */
-    private static function option(string $shortname): int {
-        $options = course_cpd::get_field(course_cpd::FIELD_CATEGORY)->get_options();
-        foreach ($options as $index => $label) {
-            if (str_ends_with($label, '(' . $shortname . ')')) {
-                return $index;
-            }
-        }
-        throw new \coding_exception('No option for ' . $shortname);
+    private static function hours_field(string $shortname): field_controller {
+        $category = category::get_record(['shortname' => $shortname]);
+        return course_cpd::get_field(course_cpd::field_shortname($category));
     }
 
     /**
-     * Creates a course that awards CPD.
+     * Creates a course that awards CPD, one category at a time.
      *
-     * @param float $hours The CPD hours.
-     * @param string|null $category The CPD category short name, or null for none.
+     * @param array $hours Hours by CPD category short name, such as ['EA' => 16, 'RP' => 4, 'MO' => 12].
      * @return \stdClass
      */
-    private function create_cpd_course(float $hours, ?string $category = null): \stdClass {
+    private function create_cpd_course(array $hours = []): \stdClass {
         // The fields are locked, so only someone who may change locked fields (here the admin) sets them.
         $this->setAdminUser();
-        $record = ['fullname' => 'Dermoscopy basics', 'enablecompletion' => 1, 'customfield_' . course_cpd::FIELD_HOURS => $hours];
-        if ($category !== null) {
-            $record['customfield_' . course_cpd::FIELD_CATEGORY] = self::option($category);
+        $record = ['fullname' => 'Dermoscopy basics', 'enablecompletion' => 1];
+        foreach ($hours as $shortname => $value) {
+            $category = category::get_record(['shortname' => $shortname]);
+            $record['customfield_' . course_cpd::field_shortname($category)] = $value;
         }
         return $this->getDataGenerator()->create_course($record);
     }
@@ -122,7 +118,7 @@ final class course_cpd_test extends \advanced_testcase
     }
 
     /**
-     * Returns the member's entry for a course, if any.
+     * Returns the member's single entry for a course; fails if there is more than one.
      *
      * @param int $courseid The course.
      * @return entry|false
@@ -132,65 +128,78 @@ final class course_cpd_test extends \advanced_testcase
     }
 
     /**
-     * Installing creates the two locked course fields; the category options list every category in
-     * creation order and only grow, so stored positions keep their meaning.
+     * Returns the member's entries for a course, keyed by category short name.
+     *
+     * @param int $courseid The course.
+     * @return float[] Hours by category short name.
      */
-    public function test_fields(): void {
-        $hours = course_cpd::get_field(course_cpd::FIELD_HOURS);
-        $category = course_cpd::get_field(course_cpd::FIELD_CATEGORY);
-        $this->assertSame('number', $hours->get('type'));
-        $this->assertSame('select', $category->get('type'));
-        $this->assertEquals(1, $hours->get_configdata_property('locked'));
-        $this->assertSame(
-            ['', 'Educational activities (EA)', 'Reviewing performance (RP)', 'Measuring outcomes (MO)'],
-            $category->get_options()
-        );
-
-        // A new category is added at the end; a renamed one keeps its position.
-        $generated = new category(0, (object) ['name' => 'Clinical audit', 'shortname' => 'CA', 'sortorder' => -1]);
-        $generated->create();
-        $this->assertSame('Clinical audit (CA)', course_cpd::get_field(course_cpd::FIELD_CATEGORY)->get_options()[4]);
-        $rp = category::get_record(['shortname' => 'RP']);
-        $rp->set('name', 'Reviewing practice');
-        $rp->update();
-        $options = course_cpd::get_field(course_cpd::FIELD_CATEGORY)->get_options();
-        $this->assertSame('Reviewing practice (RP)', $options[2]);
-        $this->assertSame('Clinical audit (CA)', $options[4]);
-
-        // Running set-up again changes nothing.
-        course_cpd::setup_fields();
-        $this->assertCount(5, course_cpd::get_field(course_cpd::FIELD_CATEGORY)->get_options());
+    private function hours_by_category(int $courseid): array {
+        $hours = [];
+        foreach (entry::get_records(['userid' => $this->member->id, 'courseid' => $courseid]) as $entry) {
+            $hours[(new category($entry->get('categoryid')))->get('shortname')] = (float) $entry->get('hours');
+        }
+        return $hours;
     }
 
     /**
-     * A course's CPD is its hours and chosen category, or the default category when none is usable.
+     * Installing creates one locked "CPD hours" number field per CPD category, named after it; a new
+     * category gets its own field and a renamed one keeps it, renamed to match.
      */
-    public function test_get_course_cpd(): void {
-        $course = $this->create_cpd_course(2.5, 'RP');
-        $cpd = course_cpd::get_course_cpd((int) $course->id);
-        $this->assertEquals(2.5, $cpd->hours);
-        $this->assertSame('RP', $cpd->category->get('shortname'));
+    public function test_fields(): void {
+        $fields = course_cpd::get_hours_fields();
+        $this->assertCount(3, $fields);
+        $ea = self::hours_field('EA');
+        $this->assertSame('number', $ea->get('type'));
+        $this->assertEquals(1, $ea->get_configdata_property('locked'));
+        $this->assertSame('CPD hours (Educational activities)', $ea->get('name'));
 
-        $this->assertSame('EA', course_cpd::get_course_cpd((int) $this->create_cpd_course(1)->id)->category->get('shortname'));
-        set_config('completioncategory', 'MO', 'local_cpdlog');
-        $this->assertSame('MO', course_cpd::get_course_cpd((int) $this->create_cpd_course(1)->id)->category->get('shortname'));
+        // A new category gets its own field; a renamed category's field is renamed.
+        $generated = new category(0, (object) ['name' => 'Clinical audit', 'shortname' => 'CA', 'sortorder' => -1]);
+        $generated->create();
+        $this->assertCount(4, course_cpd::get_hours_fields());
+        $this->assertSame('CPD hours (Clinical audit)', self::hours_field('CA')->get('name'));
+        $rp = category::get_record(['shortname' => 'RP']);
+        $rp->set('name', 'Reviewing practice');
+        $rp->update();
+        $this->assertSame('CPD hours (Reviewing practice)', self::hours_field('RP')->get('name'));
+
+        // Running set-up again changes nothing.
+        course_cpd::setup_fields();
+        $this->assertCount(4, course_cpd::get_hours_fields());
+    }
+
+    /**
+     * A course's awards are the categories whose hours are above zero, in category order; a disabled
+     * category stops awarding, and a zero or unset field awards nothing.
+     */
+    public function test_get_course_awards(): void {
+        $course = $this->create_cpd_course(['EA' => 16, 'RP' => 4, 'MO' => 12]);
+        $awards = course_cpd::get_course_awards((int) $course->id);
+        $this->assertSame(['EA', 'RP', 'MO'], array_map(fn($a) => $a->category->get('shortname'), $awards));
+        $byshort = array_combine(
+            array_map(fn($a) => $a->category->get('shortname'), $awards),
+            array_map(fn($a) => (float) $a->hours, $awards)
+        );
+        $this->assertEqualsCanonicalizing(['EA' => 16.0, 'RP' => 4.0, 'MO' => 12.0], $byshort);
 
         $rp = category::get_record(['shortname' => 'RP']);
         $rp->set('enabled', 0);
         $rp->update();
-        $this->assertSame('MO', course_cpd::get_course_cpd((int) $course->id)->category->get('shortname'));
+        $awards = course_cpd::get_course_awards((int) $course->id);
+        $this->assertSame(['EA', 'MO'], array_map(fn($a) => $a->category->get('shortname'), $awards));
 
-        $this->assertNull(course_cpd::get_course_cpd((int) $this->create_cpd_course(0)->id));
-        $this->assertNull(course_cpd::get_course_cpd((int) $this->getDataGenerator()->create_course()->id));
+        $this->assertSame([], course_cpd::get_course_awards((int) $this->create_cpd_course(['EA' => 0])->id));
+        $this->assertSame([], course_cpd::get_course_awards((int) $this->getDataGenerator()->create_course()->id));
     }
 
     /**
-     * Releasing a completion creates an approved entry reviewed by the staff member, and tells the
-     * member; the same completion is never released twice, even after its entry is gone.
+     * Releasing a completion of a single-category course creates an approved entry reviewed by the
+     * staff member, and tells the member; the same completion is never released twice, even after its
+     * entry is gone.
      */
     public function test_release(): void {
         $sink = $this->redirectMessages();
-        $course = $this->create_cpd_course(2.5, 'RP');
+        $course = $this->create_cpd_course(['RP' => 2.5]);
         $this->insert_completion((int) $course->id, self::sydney('2026-03-10 14:00'));
         $events = $this->redirectEvents();
 
@@ -226,13 +235,39 @@ final class course_cpd_test extends \advanced_testcase
     }
 
     /**
+     * A course that awards several categories releases one approved entry per category, on the
+     * completion date, and tells the member about each; releasing again adds nothing.
+     */
+    public function test_release_multiple(): void {
+        $sink = $this->redirectMessages();
+        $course = $this->create_cpd_course(['EA' => 16, 'RP' => 4, 'MO' => 12]);
+        $this->insert_completion((int) $course->id, self::sydney('2026-03-10 14:00'));
+
+        $this->assertSame('released', course_cpd::release((int) $this->member->id, (int) $course->id, (int) $this->approver->id));
+        $this->assertEqualsCanonicalizing(
+            ['EA' => 16.0, 'RP' => 4.0, 'MO' => 12.0],
+            $this->hours_by_category((int) $course->id)
+        );
+        foreach (entry::get_records(['userid' => $this->member->id, 'courseid' => $course->id]) as $entry) {
+            $this->assertSame(entry::STATUS_APPROVED, $entry->get('status'));
+            $this->assertEquals(self::sydney('2026-03-10 14:00'), $entry->get('activitydate'));
+        }
+        // The member is told about each entry.
+        $this->assertCount(3, $sink->get_messages());
+
+        // Released once: re-releasing creates nothing more.
+        $this->assertSame('exists', course_cpd::release((int) $this->member->id, (int) $course->id, (int) $this->approver->id));
+        $this->assertCount(3, entry::get_records(['userid' => $this->member->id, 'courseid' => $course->id]));
+    }
+
+    /**
      * An excluded member leaves the waiting list, is remembered with who excluded them, and can be
      * released later.
      */
     public function test_exclude_then_release(): void {
         global $DB;
         $this->redirectMessages();
-        $course = $this->create_cpd_course(1);
+        $course = $this->create_cpd_course(['EA' => 1]);
         $this->insert_completion((int) $course->id, self::sydney('2026-02-01 10:00'));
         $staff = (int) $this->approver->id;
 
@@ -263,7 +298,7 @@ final class course_cpd_test extends \advanced_testcase
      * leave out deleted members, members whose CPD data deletion is queued, and courses without CPD.
      */
     public function test_waiting(): void {
-        $course = $this->create_cpd_course(1);
+        $course = $this->create_cpd_course(['EA' => 1]);
         $this->insert_completion((int) $course->id, self::sydney('2026-02-01 10:00'));
         $early = $this->getDataGenerator()->create_user(['lastname' => 'Aardvark']);
         $this->insert_completion((int) $course->id, self::sydney('2025-06-01 10:00'), (int) $early->id);
@@ -301,7 +336,7 @@ final class course_cpd_test extends \advanced_testcase
      */
     public function test_release_skipped(): void {
         $this->redirectMessages();
-        $course = $this->create_cpd_course(1);
+        $course = $this->create_cpd_course(['EA' => 1]);
         $this->insert_completion((int) $course->id, self::sydney('2026-02-01 10:00'));
         $member = (int) $this->member->id;
         $staff = (int) $this->approver->id;
@@ -332,7 +367,7 @@ final class course_cpd_test extends \advanced_testcase
         $this->assertFalse($this->entry_for((int) $course->id));
 
         // A course completed after the deletion ran can be released.
-        $later = $this->create_cpd_course(1);
+        $later = $this->create_cpd_course(['EA' => 1]);
         $this->insert_completion((int) $later->id, time() + 60);
         $this->assertSame('released', course_cpd::release($member, (int) $later->id, $staff));
     }
@@ -343,7 +378,7 @@ final class course_cpd_test extends \advanced_testcase
      */
     public function test_notify_waiting(): void {
         $sink = $this->redirectMessages();
-        $course = $this->create_cpd_course(1);
+        $course = $this->create_cpd_course(['EA' => 1]);
         $now = self::sydney('2026-03-01 08:00');
         $this->insert_completion((int) $course->id, $now - DAYSECS);
 
@@ -377,7 +412,7 @@ final class course_cpd_test extends \advanced_testcase
      */
     public function test_task(): void {
         $this->redirectMessages();
-        $course = $this->create_cpd_course(1);
+        $course = $this->create_cpd_course(['EA' => 1]);
         $this->insert_completion((int) $course->id, self::sydney('2026-02-01 10:00'));
         $this->expectOutputRegex('/Approvers told about course completions waiting to be released: 1\./');
         (new notify_completions_waiting())->execute();
@@ -387,25 +422,118 @@ final class course_cpd_test extends \advanced_testcase
     }
 
     /**
-     * Course hours above the site's maximum per entry are capped at it.
+     * Course hours above the site's maximum per entry are capped at it, per category.
      */
     public function test_max_hours(): void {
         set_config('maxhoursperentry', 2, 'local_cpdlog');
-        $course = $this->create_cpd_course(5);
-        $this->assertEquals(2, course_cpd::get_course_cpd((int) $course->id)->hours);
+        $course = $this->create_cpd_course(['EA' => 5]);
+        $awards = course_cpd::get_course_awards((int) $course->id);
+        $this->assertEquals(2, $awards[0]->hours);
     }
 
     /**
-     * Uninstalling removes the two course fields and their category.
+     * Uninstalling removes every "CPD hours" field, their values and their field category.
      */
     public function test_remove_fields(): void {
         global $DB;
-        $this->create_cpd_course(2);
+        $this->create_cpd_course(['EA' => 2]);
         course_cpd::remove_fields();
 
-        $this->assertNull(course_cpd::get_field(course_cpd::FIELD_HOURS));
-        $this->assertNull(course_cpd::get_field(course_cpd::FIELD_CATEGORY));
+        $this->assertSame([], course_cpd::get_hours_fields());
         $this->assertFalse($DB->record_exists('customfield_category', ['name' => 'CPD logbook', 'component' => 'core_course']));
         $this->assertSame(0, $DB->count_records('customfield_data'));
+    }
+
+    /**
+     * Upgrading moves each course's old single "CPD hours" and "CPD category" into the matching
+     * per-category field, falling back to the default category, and removes the old fields.
+     */
+    public function test_migrate_single_category(): void {
+        // Start from a pre-upgrade site: the new per-category fields replaced by the old single pair.
+        course_cpd::remove_fields();
+        $this->create_old_fields();
+        $this->setAdminUser();
+        $withcategory = $this->getDataGenerator()->create_course([
+            'customfield_cpdlog_hours' => 3.5,
+            'customfield_cpdlog_category' => self::old_option('RP'),
+        ]);
+        // No category chosen: the default (EA) is used.
+        $nocategory = $this->getDataGenerator()->create_course(['customfield_cpdlog_hours' => 2]);
+
+        course_cpd::migrate_single_category();
+
+        $this->assertNull(course_cpd::get_field('cpdlog_hours'));
+        $this->assertNull(course_cpd::get_field('cpdlog_category'));
+        $this->assertCount(3, course_cpd::get_hours_fields());
+
+        $awards = course_cpd::get_course_awards((int) $withcategory->id);
+        $this->assertCount(1, $awards);
+        $this->assertSame('RP', $awards[0]->category->get('shortname'));
+        $this->assertEquals(3.5, $awards[0]->hours);
+
+        $plain = course_cpd::get_course_awards((int) $nocategory->id);
+        $this->assertSame('EA', $plain[0]->category->get('shortname'));
+        $this->assertEquals(2, $plain[0]->hours);
+    }
+
+    /**
+     * Creates the old single "CPD hours" (number) and "CPD category" (select) course fields, as the
+     * plugin made them before course CPD became multi-category.
+     */
+    private function create_old_fields(): void {
+        $handler = \core_course\customfield\course_handler::create();
+        $cfcatid = null;
+        foreach ($handler->get_categories_with_fields() as $cfcategory) {
+            if ($cfcategory->get('name') === get_string('pluginname', 'local_cpdlog')) {
+                $cfcatid = (int) $cfcategory->get('id');
+            }
+        }
+        $cfcatid = $cfcatid ?? $handler->create_category(get_string('pluginname', 'local_cpdlog'));
+        $cfcategory = \core_customfield\category_controller::create($cfcatid);
+        $common = ['required' => 0, 'uniquevalues' => 0, 'locked' => 1, 'visibility' => 2];
+
+        $hours = \core_customfield\field_controller::create(0, (object) ['type' => 'number'], $cfcategory);
+        $cfcategory->get_handler()->save_field_configuration($hours, (object) [
+            'name' => 'CPD hours',
+            'shortname' => 'cpdlog_hours',
+            'description' => '',
+            'descriptionformat' => FORMAT_HTML,
+            'configdata' => $common + [
+                'defaultvalue' => '',
+                'minimumvalue' => '0',
+                'maximumvalue' => '',
+                'decimalplaces' => 2,
+                'display' => '{value}',
+                'displaywhenzero' => 0,
+            ],
+        ]);
+
+        $options = [];
+        foreach (category::get_records([], 'id') as $category) {
+            $options[] = $category->get('name') . ' (' . $category->get('shortname') . ')';
+        }
+        $select = \core_customfield\field_controller::create(0, (object) ['type' => 'select'], $cfcategory);
+        $cfcategory->get_handler()->save_field_configuration($select, (object) [
+            'name' => 'CPD category',
+            'shortname' => 'cpdlog_category',
+            'description' => '',
+            'descriptionformat' => FORMAT_HTML,
+            'configdata' => $common + ['options' => implode("\n", $options), 'defaultvalue' => ''],
+        ]);
+    }
+
+    /**
+     * Returns the old "CPD category" select field's option position for a category short name.
+     *
+     * @param string $shortname The CPD category short name.
+     * @return int
+     */
+    private static function old_option(string $shortname): int {
+        foreach (course_cpd::get_field('cpdlog_category')->get_options() as $index => $label) {
+            if (str_ends_with($label, '(' . $shortname . ')')) {
+                return $index;
+            }
+        }
+        throw new \coding_exception('No option for ' . $shortname);
     }
 }

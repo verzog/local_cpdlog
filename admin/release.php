@@ -75,7 +75,7 @@ if ($action !== '') {
     redirect($url, $message, null, $type);
 }
 
-$cpd = course_cpd::get_course_cpd($courseid);
+$awards = course_cpd::get_course_awards($courseid);
 $dateformat = get_string('strftimedatefull', 'local_cpdlog');
 $timezone = core_date::get_server_timezone();
 
@@ -86,15 +86,20 @@ if (!course_cpd::is_enabled()) {
     echo $OUTPUT->footer();
     die();
 }
-if (!$cpd) {
+if (!$awards) {
     echo $OUTPUT->notification(get_string('release:nocpd', 'local_cpdlog'), 'warning');
     echo $OUTPUT->footer();
     die();
 }
-echo html_writer::tag('p', get_string('release:intro', 'local_cpdlog', (object) [
-    'hours' => format_float($cpd->hours, 2),
-    'category' => format_string($cpd->category->get('name')),
-]));
+echo html_writer::tag('p', get_string('release:intro', 'local_cpdlog'));
+$items = '';
+foreach ($awards as $award) {
+    $items .= html_writer::tag('li', get_string('release:introline', 'local_cpdlog', (object) [
+        'hours' => format_float($award->hours, 2),
+        'category' => format_string($award->category->get('name')),
+    ]));
+}
+echo html_writer::tag('ul', $items);
 
 /**
  * Prints a checklist form of members with a select-all box and action buttons.
