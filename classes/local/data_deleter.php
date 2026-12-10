@@ -29,6 +29,7 @@ use local_cpdlog\local\import\auditor;
 use local_cpdlog\persistent\category;
 use local_cpdlog\persistent\entry;
 use local_cpdlog\persistent\period;
+use local_cpdlog\persistent\snapshot;
 use local_cpdlog\persistent\target;
 
 /**
@@ -83,8 +84,8 @@ final class data_deleter
      * Counts what a deletion for the member would remove or change now.
      *
      * @param int $userid The member.
-     * @return \stdClass entries (int[] keyed by status), totalentries, files, choices and stafftraces
-     *                   (other members' records and settings that name the member as staff).
+     * @return \stdClass entries (int[] keyed by status), totalentries, files, choices, snapshots and
+     *                   stafftraces (other members' records and settings that name the member as staff).
      */
     public static function count(int $userid): \stdClass {
         global $DB;
@@ -113,6 +114,7 @@ final class data_deleter
             'totalentries' => array_sum($entries),
             'files' => $files,
             'choices' => $DB->count_records(target_resolver::CHOICE_TABLE, ['userid' => $userid]),
+            'snapshots' => $DB->count_records(snapshot::TABLE, ['userid' => $userid]),
             'stafftraces' => self::count_staff_traces($userid),
         ];
     }
@@ -244,6 +246,8 @@ final class data_deleter
         $DB->delete_records(target_resolver::CHOICE_TABLE, ['userid' => $userid]);
         $DB->delete_records(reminder::TABLE, ['userid' => $userid]);
         $DB->delete_records(course_cpd::TABLE, ['userid' => $userid]);
+        // Frozen compliance snapshots of the member go too (decision 27 follows decision 12's deletion).
+        $DB->delete_records(snapshot::TABLE, ['userid' => $userid]);
         // Audited history is not imported again either: the audit guard blocks records dated before now.
         $DB->delete_records(auditor::ROW_TABLE, ['userid' => $userid]);
         self::clear_staff_traces($userid);
@@ -277,7 +281,7 @@ final class data_deleter
         foreach (self::staff_fields() as [$table, $field]) {
             $select = "{$field} = :staffid";
             $params = ['staffid' => $userid];
-            $owntables = [entry::TABLE, target_resolver::CHOICE_TABLE, course_cpd::TABLE, auditor::ROW_TABLE];
+            $owntables = [entry::TABLE, target_resolver::CHOICE_TABLE, course_cpd::TABLE, auditor::ROW_TABLE, snapshot::TABLE];
             if (in_array($table, $owntables, true)) {
                 // The member's own rows are deleted, not changed.
                 $select .= ' AND userid <> :userid';
@@ -317,6 +321,7 @@ final class data_deleter
             [period::TABLE, 'usermodified', false],
             [target::TABLE, 'usermodified', false],
             [course_cpd::TABLE, 'actionedby', false],
+            [snapshot::TABLE, 'usermodified', false],
             [auditor::ROW_TABLE, 'decidedby', false],
             [auditor::RUN_TABLE, 'requestedby', false],
             [auditor::RUN_TABLE, 'importedby', false],

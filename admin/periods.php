@@ -22,8 +22,10 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+use local_cpdlog\local\snapshotter;
 use local_cpdlog\local\target_resolver;
 use local_cpdlog\persistent\period;
+use local_cpdlog\persistent\snapshot;
 use local_cpdlog\persistent\target;
 
 require(__DIR__ . '/../../../config.php');
@@ -59,8 +61,15 @@ if ($action !== '') {
     if ($action === 'delete') {
         $period->delete();
     } else {
+        $wasclosed = $period->is_closed();
         $period->set('status', $action === 'close' ? period::STATUS_CLOSED : period::STATUS_OPEN);
         $period->update();
+        // Closing a period freezes every member's CPD into a compliance snapshot (decision 27).
+        if ($action === 'close' && !$wasclosed) {
+            $certified = snapshotter::snapshot_period($id, snapshot::REASON_PERIODCLOSE);
+            redirect($url, get_string('snapshot:closed', 'local_cpdlog', $certified), null,
+                \core\output\notification::NOTIFY_SUCCESS);
+        }
     }
     redirect($url, get_string('changessaved'), null, \core\output\notification::NOTIFY_SUCCESS);
 }

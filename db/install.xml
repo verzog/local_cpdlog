@@ -281,5 +281,28 @@
         <INDEX NAME="imiskey" UNIQUE="false" FIELDS="imiskey"/>
       </INDEXES>
     </TABLE>
+    <TABLE NAME="local_cpdlog_snapshot" COMMENT="Frozen CPD totals: a member's approved hours per category in a period, certified at a moment and never changed.">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="The member certified."/>
+        <FIELD NAME="periodid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="categoryid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="hours" TYPE="number" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" DECIMALS="2" COMMENT="Approved hours in the category at the moment of certification."/>
+        <FIELD NAME="reason" TYPE="char" LENGTH="20" NOTNULL="true" SEQUENCE="false" COMMENT="periodclose (frozen automatically when the period closed) or manual (a staff member froze it)."/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="usermodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="The staff member who certified it, or 0 when taken automatically."/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="periodid" TYPE="foreign" FIELDS="periodid" REFTABLE="local_cpdlog_period" REFFIELDS="id"/>
+        <KEY NAME="categoryid" TYPE="foreign" FIELDS="categoryid" REFTABLE="local_cpdlog_category" REFFIELDS="id"/>
+        <KEY NAME="usermodified" TYPE="foreign" FIELDS="usermodified" REFTABLE="user" REFFIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="userid-periodid" UNIQUE="false" FIELDS="userid, periodid"/>
+        <INDEX NAME="periodid-reason" UNIQUE="false" FIELDS="periodid, reason"/>
+      </INDEXES>
+    </TABLE>
   </TABLES>
 </XMLDB>
