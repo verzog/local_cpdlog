@@ -430,7 +430,13 @@ final class provider_test extends \core_privacy\tests\provider_testcase
         writer::reset();
         $this->export_context_data_for_user($staff->id, $system, 'local_cpdlog');
         $actions = writer::with_context($system)->get_data([$component, get_string('privacy:staffactions', 'local_cpdlog')]);
-        $this->assertObjectHasProperty('snapshotid', $actions->actions[0]);
+        $snapshotids = [];
+        foreach ($actions->actions as $action) {
+            if (isset($action->snapshotid)) {
+                $snapshotids[] = $action->snapshotid;
+            }
+        }
+        $this->assertCount(1, $snapshotids);
 
         // Like CPD entries, snapshots are retained on a privacy deletion request.
         provider::delete_data_for_user(new approved_contextlist($member, 'local_cpdlog', [$system->id]));

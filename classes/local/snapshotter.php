@@ -99,13 +99,16 @@ final class snapshotter
         $certified = 0;
         foreach ($members as $member) {
             $userid = (int) $member;
-            if ($reason === snapshot::REASON_PERIODCLOSE
-                    && $DB->record_exists(snapshot::TABLE, [
-                        'userid' => $userid,
-                        'periodid' => $periodid,
-                        'reason' => $reason,
-                    ])) {
-                continue;
+            if ($reason === snapshot::REASON_PERIODCLOSE) {
+                $alreadydone = $DB->record_exists(snapshot::TABLE, [
+                    'userid' => $userid,
+                    'periodid' => $periodid,
+                    'reason' => $reason,
+                ]);
+                if ($alreadydone) {
+                    // A period close certifies each member once, so a re-run skips those already frozen.
+                    continue;
+                }
             }
             $certified += self::snapshot_member($userid, $periodid, $reason) ? 1 : 0;
         }

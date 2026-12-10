@@ -69,8 +69,8 @@ if ($action !== '') {
         $period->update();
         $certified = snapshotter::snapshot_period($id, snapshot::REASON_PERIODCLOSE);
         $transaction->allow_commit();
-        redirect($url, get_string('snapshot:closed', 'local_cpdlog', $certified), null,
-            \core\output\notification::NOTIFY_SUCCESS);
+        $message = get_string('snapshot:closed', 'local_cpdlog', $certified);
+        redirect($url, $message, null, \core\output\notification::NOTIFY_SUCCESS);
     } else {
         // Reopening, or closing a period that is already closed.
         $period->set('status', $action === 'close' ? period::STATUS_CLOSED : period::STATUS_OPEN);
