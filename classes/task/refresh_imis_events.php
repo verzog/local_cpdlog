@@ -51,7 +51,8 @@ class refresh_imis_events extends \core\task\scheduled_task
         if (!upcoming::is_enabled() || upcoming::get_source_setting() === upcoming::SOURCE_MOODLE) {
             return;
         }
-        $connection = connection::get();
+        // No page is waiting on this task, so give a slow iMIS the longer background timeout.
+        $connection = connection::get(true);
         if (!$connection->is_configured()) {
             mtrace(get_string('imis:notconfigured', 'local_cpdlog'));
             return;
