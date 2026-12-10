@@ -633,6 +633,9 @@ final class course_cpd
     private static function set_course_hours(int $courseid, field_controller $field, float $hours): void {
         foreach (self::handler()->get_instance_data($courseid, true) as $data) {
             if ((int) $data->get_field()->get('id') === (int) $field->get('id')) {
+                // A field the course has no value for yet comes back without these, so set them to save.
+                $data->set('instanceid', $courseid);
+                $data->set('contextid', \context_course::instance($courseid)->id);
                 $data->set('value', (string) $hours);
                 $data->set('decvalue', $hours);
                 $data->save();

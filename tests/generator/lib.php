@@ -172,6 +172,9 @@ class local_cpdlog_generator extends component_generator_base
         $hours = (float) ($record['hours'] ?? 1);
         foreach (\core_course\customfield\course_handler::create()->get_instance_data($courseid, true) as $data) {
             if ($data->get_field()->get('shortname') === $shortname) {
+                // A field the course has no value for yet comes back without these, so set them to save.
+                $data->set('instanceid', $courseid);
+                $data->set('contextid', \context_course::instance($courseid)->id);
                 $data->set('value', (string) $hours);
                 $data->set('decvalue', $hours);
                 $data->save();
