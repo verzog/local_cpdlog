@@ -36,8 +36,11 @@ class connection
     /** @var string The Membership Bridge component. */
     const BRIDGE = 'local_membershipbridge';
 
-    /** @var int Default seconds to wait for iMIS. */
+    /** @var int Default seconds to wait for iMIS, for an interactive page with a user waiting on it. */
     const DEFAULT_TIMEOUT = 10;
+
+    /** @var int Seconds a background task may wait for iMIS, where no page is waiting on the reply. */
+    const TASK_TIMEOUT = 120;
 
     /** @var string Base URL of the iMIS site, without /api or a trailing slash. */
     public string $baseurl = '';
@@ -57,9 +60,11 @@ class connection
     /**
      * Returns the connection in use: the Membership Bridge's when it is set, else the logbook's own.
      *
+     * @param bool $background Whether the caller is a background task with no page waiting on it, which
+     *                         may wait much longer for a slow IQA than an interactive page should.
      * @return self
      */
-    public static function get(): self {
+    public static function get(bool $background = false): self {
         $connection = new self();
         if (self::bridge_installed() && trim((string) get_config(self::BRIDGE, 'rest_base_url')) !== '') {
             $connection->frombridge = true;
@@ -78,8 +83,10 @@ class connection
         $connection->baseurl = rtrim(trim((string) $baseurl), '/');
         $connection->username = trim((string) $username);
         $connection->password = (string) $password;
-        // Pages wait on iMIS while the list loads, so the wait is kept short.
-        $connection->timeout = $timeout > 0 ? min($timeout, self::DEFAULT_TIMEOUT) : self::DEFAULT_TIMEOUT;
+        // Pages wait on iMIS while the list loads, so the wait is kept short; a background task has
+        // no page waiting, so it may wait much longer for a slow IQA.
+        $ceiling = $background ? self::TASK_TIMEOUT : self::DEFAULT_TIMEOUT;
+        $connection->timeout = $timeout > 0 ? min($timeout, $ceiling) : $ceiling;
         return $connection;
     }
 

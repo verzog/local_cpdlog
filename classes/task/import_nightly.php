@@ -24,6 +24,7 @@
 
 namespace local_cpdlog\task;
 
+use local_cpdlog\local\imis\connection;
 use local_cpdlog\local\import\auditor;
 use local_cpdlog\local\import\imis_iqa_source;
 use local_cpdlog\local\import\importer;
@@ -52,7 +53,8 @@ class import_nightly extends \core\task\scheduled_task
         if (!get_config('local_cpdlog', 'importnightly')) {
             return;
         }
-        $source = new imis_iqa_source();
+        // No page is waiting on this task, so give a slow IQA the longer background timeout.
+        $source = new imis_iqa_source(connection::get(true));
         if (!$source->is_configured()) {
             mtrace(get_string('import:notconfigured', 'local_cpdlog'));
             return;
