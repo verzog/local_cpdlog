@@ -157,7 +157,8 @@ scoping", 24/09/2026). Where this file and the scoping document differ, this fil
     Activities, 4 Reviewing Performance, 12 Measuring Outcomes). Nothing is added automatically:
     completions (past ones included) wait on the course's release checklist, where an approver
     releases them, creating one approved entry per awarded category on the completion date with the
-    approver as reviewer and the member notified, or excludes them. Each entry is keyed by its
+    approver as reviewer and the member told in a single notice listing every category awarded (not
+    one notice per category; agreed 10/12/2026), or excludes them. Each entry is keyed by its
     category (`completion:<courseid>:<userid>:c<categoryid>`), so a category added to a course after
     an earlier release is never imported twice. `local_cpdlog_completion` records each decision
     (released or excluded, by whom, when), so a completion is released at most once, even if its

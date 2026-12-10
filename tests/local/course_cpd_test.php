@@ -236,7 +236,8 @@ final class course_cpd_test extends \advanced_testcase
 
     /**
      * A course that awards several categories releases one approved entry per category, on the
-     * completion date, and tells the member about each; releasing again adds nothing.
+     * completion date, and tells the member in a single notice listing every category; releasing
+     * again adds nothing.
      */
     public function test_release_multiple(): void {
         $sink = $this->redirectMessages();
@@ -252,8 +253,14 @@ final class course_cpd_test extends \advanced_testcase
             $this->assertSame(entry::STATUS_APPROVED, $entry->get('status'));
             $this->assertEquals(self::sydney('2026-03-10 14:00'), $entry->get('activitydate'));
         }
-        // The member is told about each entry.
-        $this->assertCount(3, $sink->get_messages());
+        // The member is told once, in a single notice that lists every category awarded.
+        $messages = $sink->get_messages();
+        $this->assertCount(1, $messages);
+        $this->assertSame('entryoutcome', $messages[0]->eventtype);
+        $body = $messages[0]->fullmessagehtml;
+        $this->assertStringContainsString('16.00 hours in Educational activities', $body);
+        $this->assertStringContainsString('4.00 hours in Reviewing performance', $body);
+        $this->assertStringContainsString('12.00 hours in Measuring outcomes', $body);
 
         // Released once: re-releasing creates nothing more.
         $this->assertSame('exists', course_cpd::release((int) $this->member->id, (int) $course->id, (int) $this->approver->id));
