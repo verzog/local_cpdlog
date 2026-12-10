@@ -296,7 +296,7 @@ approver releases it:
 3. An approver (`local/cpdlog:approve`) opens _CPD courses_, follows _Release completions_ for a
    course, ticks members (or uses the select-all box) and presses **Release to CPD logbooks**. Each
    member gets one approved entry per awarded category, dated on their completion date, with the
-   approver recorded as its reviewer, and is notified.
+   approver recorded as its reviewer, and is told in a single notice listing every category awarded.
 4. To keep someone's completion out of their logbook, tick them and press **Exclude**. Excluded
    members are listed below the checklist with who excluded them and when, and can still be
    released later.

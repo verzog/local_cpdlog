@@ -65,6 +65,66 @@ final class notifier
     }
 
     /**
+     * Tells a member that completing a course added CPD to their logbook, in a single notice that
+     * lists every category awarded, however many that is.
+     *
+     * @param int $memberid The member.
+     * @param \stdClass $course The course, with id and fullname.
+     * @param int $timecompleted When the course was completed.
+     * @param \stdClass[] $awards The categories awarded now: each has category (a persistent) and
+     *                            hours (float). One line per award, with their total hours.
+     */
+    public static function course_cpd_released(int $memberid, \stdClass $course, int $timecompleted, array $awards): void {
+        $member = \core_user::get_user($memberid, 'id, lang', MUST_EXIST);
+        $oldlang = force_current_language($member->lang ?? '');
+        try {
+            $values = (object) [
+                'course' => s(format_string($course->fullname, true, ['escape' => false])),
+                'date' => s(userdate(
+                    $timecompleted,
+                    get_string('strftimedatefull', 'local_cpdlog'),
+                    \core_date::get_server_timezone(),
+                    false
+                )),
+            ];
+            $items = '';
+            $total = 0.0;
+            foreach ($awards as $award) {
+                $total += (float) $award->hours;
+                $items .= \html_writer::tag('li', get_string('message:coursecpdreleased:item', 'local_cpdlog', (object) [
+                    'category' => s(format_string($award->category->get('name'), true, ['escape' => false])),
+                    'hours' => format_float((float) $award->hours, 2),
+                ]));
+            }
+            $subject = get_string('message:coursecpdreleased:subject', 'local_cpdlog', $values);
+            $body = get_string('message:coursecpdreleased:body', 'local_cpdlog', (object) [
+                'course' => $values->course,
+                'date' => $values->date,
+                'hours' => format_float($total, 2),
+                'awards' => \html_writer::tag('ul', $items),
+            ]);
+            $urlname = get_string('mylogbook', 'local_cpdlog');
+        } finally {
+            force_current_language($oldlang);
+        }
+        $url = new \moodle_url('/local/cpdlog/index.php');
+        $message = new \core\message\message();
+        $message->component = 'local_cpdlog';
+        $message->name = 'entryoutcome';
+        $message->userfrom = \core_user::get_noreply_user();
+        $message->userto = (int) $member->id;
+        $message->subject = $subject;
+        $message->fullmessage = html_to_text($body);
+        $message->fullmessageformat = FORMAT_PLAIN;
+        $message->fullmessagehtml = $body;
+        $message->smallmessage = $subject;
+        $message->notification = 1;
+        $message->contexturl = $url->out(false);
+        $message->contexturlname = $urlname;
+        message_send($message);
+    }
+
+    /**
      * Reminds a member, before a reporting period closes, of the targets they have not yet met.
      *
      * @param \stdClass $member The member, with id, lang and firstname.

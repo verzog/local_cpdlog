@@ -403,6 +403,7 @@ final class course_cpd
             return 'skipped';
         }
         $created = [];
+        $releasedawards = [];
         try {
             $log = $DB->get_record(self::TABLE, ['userid' => $userid, 'courseid' => $courseid]);
             if ($log && $log->status === self::STATUS_RELEASED) {
@@ -449,6 +450,7 @@ final class course_cpd
                     'timereviewed' => $now,
                 ]))->create();
                 $created[] = $entry;
+                $releasedawards[] = $award;
                 $firstentryid = $firstentryid ?? (int) $entry->get('id');
             }
             $record = (object) [
@@ -475,8 +477,9 @@ final class course_cpd
         } finally {
             $lock->release();
         }
-        foreach ($created as $entry) {
-            notifier::entry_reviewed($entry);
+        if ($created) {
+            // One notice per release, listing every category awarded, not one per category.
+            notifier::course_cpd_released($userid, $course, $timecompleted, $releasedawards);
         }
         return $created ? 'released' : 'exists';
     }
