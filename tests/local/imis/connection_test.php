@@ -44,13 +44,24 @@ final class connection_test extends \advanced_testcase
     }
 
     /**
+     * A staff-triggered audit waits on a page but reads more than a list, so it waits longer.
+     *
+     * @return void
+     */
+    public function test_audit_connection_waits_a_middle_amount(): void {
+        $this->resetAfterTest();
+        $this->assertSame(connection::AUDIT_TIMEOUT, connection::get(connection::AUDIT_TIMEOUT)->timeout);
+        $this->assertSame(60, connection::get(connection::AUDIT_TIMEOUT)->timeout);
+    }
+
+    /**
      * A background task has no page waiting on it, so it may wait much longer for a slow IQA.
      *
      * @return void
      */
     public function test_background_connection_waits_much_longer(): void {
         $this->resetAfterTest();
-        $this->assertSame(connection::TASK_TIMEOUT, connection::get(true)->timeout);
-        $this->assertSame(120, connection::get(true)->timeout);
+        $this->assertSame(connection::TASK_TIMEOUT, connection::get(connection::TASK_TIMEOUT)->timeout);
+        $this->assertSame(120, connection::get(connection::TASK_TIMEOUT)->timeout);
     }
 }
