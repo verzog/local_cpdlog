@@ -33,35 +33,54 @@ use PHPUnit\Framework\Attributes\CoversClass;
 final class connection_test extends \advanced_testcase
 {
     /**
-     * An interactive caller keeps the short wait so a page listing records never hangs on iMIS.
+     * With no admin setting an interactive caller waits the default, and never retries.
      *
      * @return void
      */
-    public function test_interactive_connection_keeps_the_short_timeout(): void {
+    public function test_interactive_connection_uses_the_default_wait(): void {
         $this->resetAfterTest();
         $this->assertSame(connection::DEFAULT_TIMEOUT, connection::get()->timeout);
-        $this->assertSame(10, connection::get()->timeout);
+        $this->assertSame(15, connection::get()->timeout);
+        $this->assertSame(0, connection::get()->retries);
     }
 
     /**
-     * A staff-triggered audit waits on a page but reads more than a list, so it waits longer.
+     * The admin's wait setting drives an interactive page and is clamped to a sane range.
      *
      * @return void
      */
-    public function test_audit_connection_waits_a_middle_amount(): void {
+    public function test_admin_wait_setting_is_used_and_clamped(): void {
         $this->resetAfterTest();
+        set_config('imistimeout', 30, 'local_cpdlog');
+        $this->assertSame(30, connection::get()->timeout);
+        set_config('imistimeout', 5000, 'local_cpdlog');
+        $this->assertSame(connection::MAX_TIMEOUT, connection::get()->timeout);
+        set_config('imistimeout', 1, 'local_cpdlog');
+        $this->assertSame(connection::MIN_TIMEOUT, connection::get()->timeout);
+    }
+
+    /**
+     * A staff audit and a background task raise the floor above the admin's page wait.
+     *
+     * @return void
+     */
+    public function test_heavier_reads_raise_the_wait_floor(): void {
+        $this->resetAfterTest();
+        set_config('imistimeout', 30, 'local_cpdlog');
         $this->assertSame(connection::AUDIT_TIMEOUT, connection::get(connection::AUDIT_TIMEOUT)->timeout);
         $this->assertSame(60, connection::get(connection::AUDIT_TIMEOUT)->timeout);
+        $this->assertSame(connection::TASK_TIMEOUT, connection::get(connection::TASK_TIMEOUT)->timeout);
+        $this->assertSame(120, connection::get(connection::TASK_TIMEOUT)->timeout);
     }
 
     /**
-     * A background task has no page waiting on it, so it may wait much longer for a slow IQA.
+     * A caller may ask for a number of timeout retries, which the request layer reads.
      *
      * @return void
      */
-    public function test_background_connection_waits_much_longer(): void {
+    public function test_retries_are_recorded_on_the_connection(): void {
         $this->resetAfterTest();
-        $this->assertSame(connection::TASK_TIMEOUT, connection::get(connection::TASK_TIMEOUT)->timeout);
-        $this->assertSame(120, connection::get(connection::TASK_TIMEOUT)->timeout);
+        $this->assertSame(0, connection::get()->retries);
+        $this->assertSame(1, connection::get(connection::TASK_TIMEOUT, 1)->retries);
     }
 }

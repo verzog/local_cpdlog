@@ -24,6 +24,7 @@
 
 namespace local_cpdlog\local\imis;
 
+use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\RequestException;
 
@@ -167,16 +168,25 @@ class client
      * @param string $path Path from the site root.
      * @param array|null $body A body to send as JSON, or null.
      * @param bool $retry Whether a 401 may be retried with a new token.
+     * @param int|null $timeoutretries Times a timed-out request may be retried; the connection's
+     *                                 setting when null, so background reads survive one slow page.
      * @return \Psr\Http\Message\ResponseInterface|null The response, or null for a 404.
      * @throws \moodle_exception On failure.
      */
-    protected function request(string $method, string $path, ?array $body, bool $retry) {
+    protected function request(string $method, string $path, ?array $body, bool $retry, ?int $timeoutretries = null) {
+        $timeoutretries = $timeoutretries ?? $this->connection->retries;
         $options = ['headers' => ['Authorization' => 'Bearer ' . $this->token(), 'Accept' => 'application/json']];
         if ($body !== null) {
             $options['json'] = $body;
         }
         try {
             return $this->http()->request($method, $this->connection->baseurl . $path, $this->options($options));
+        } catch (ConnectException $e) {
+            // A timeout or connection failure has no HTTP status; retry it the allowed number of times.
+            if ($timeoutretries > 0) {
+                return $this->request($method, $path, $body, $retry, $timeoutretries - 1);
+            }
+            throw new \moodle_exception('imis:failed', 'local_cpdlog', '', $e->getMessage());
         } catch (RequestException $e) {
             $status = $e->getResponse() ? $e->getResponse()->getStatusCode() : 0;
             if ($status === 404) {
@@ -184,7 +194,7 @@ class client
             }
             if ($status === 401 && $retry) {
                 $this->token = '';
-                return $this->request($method, $path, $body, false);
+                return $this->request($method, $path, $body, false, $timeoutretries);
             }
             if ($method !== 'GET') {
                 $reason = $e->getResponse() ? self::reason((string) $e->getResponse()->getBody()) : '';

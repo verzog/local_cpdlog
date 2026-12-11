@@ -132,6 +132,13 @@ if ($hassiteconfig) {
             ''
         ));
         $settings->add(new admin_setting_configtext(
+            'local_cpdlog/imistimeout',
+            new lang_string('imistimeout', 'local_cpdlog'),
+            new lang_string('imistimeout_desc', 'local_cpdlog'),
+            \local_cpdlog\local\imis\connection::DEFAULT_TIMEOUT,
+            PARAM_INT
+        ));
+        $settings->add(new admin_setting_configtext(
             'local_cpdlog/imiseventurl',
             new lang_string('imiseventurl', 'local_cpdlog'),
             new lang_string('imiseventurl_desc', 'local_cpdlog'),
