@@ -28,6 +28,7 @@ use local_cpdlog\local\import\csv_source;
 use local_cpdlog\local\import\imis_iqa_source;
 use local_cpdlog\local\import\importer;
 use local_cpdlog\local\import\mapping;
+use local_cpdlog\local\imis\connection;
 use local_cpdlog\persistent\category;
 
 require(__DIR__ . '/../../../config.php');
@@ -63,7 +64,9 @@ if ($data = $form->get_data()) {
         if ($data->source === 'csv') {
             $source = new csv_source((string) $form->get_file_content('csvfile'));
         } else {
-            $source = new imis_iqa_source();
+            // Staff trigger this read and wait on the page, but an audit reads more than a list, so
+            // give it a longer wait than a passive page before it gives up on a slow iMIS.
+            $source = new imis_iqa_source(connection::get(connection::AUDIT_TIMEOUT));
         }
         if (!empty($data->fields)) {
             $fields = $source->get_fields();

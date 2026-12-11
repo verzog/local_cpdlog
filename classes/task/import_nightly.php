@@ -54,7 +54,7 @@ class import_nightly extends \core\task\scheduled_task
             return;
         }
         // No page is waiting on this task, so give a slow IQA the longer background timeout.
-        $source = new imis_iqa_source(connection::get(true));
+        $source = new imis_iqa_source(connection::get(connection::TASK_TIMEOUT));
         if (!$source->is_configured()) {
             mtrace(get_string('import:notconfigured', 'local_cpdlog'));
             return;
