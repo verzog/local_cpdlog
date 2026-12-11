@@ -36,13 +36,19 @@ class connection
     /** @var string The Membership Bridge component. */
     const BRIDGE = 'local_membershipbridge';
 
-    /** @var int Default seconds to wait for iMIS, for an interactive page with a user waiting on it. */
-    const DEFAULT_TIMEOUT = 10;
+    /** @var int Default seconds to wait for iMIS when the admin has set no timeout. */
+    const DEFAULT_TIMEOUT = 15;
 
-    /** @var int Seconds for a staff-triggered audit, which waits on a page but reads more than a list. */
+    /** @var int Fewest seconds the admin may set the interactive wait to. */
+    const MIN_TIMEOUT = 5;
+
+    /** @var int Most seconds the admin may set the interactive wait to, so a page never hangs for long. */
+    const MAX_TIMEOUT = 60;
+
+    /** @var int Fewest seconds a staff-triggered audit waits, since it reads more than a page's list. */
     const AUDIT_TIMEOUT = 60;
 
-    /** @var int Seconds a background task may wait for iMIS, where no page is waiting on the reply. */
+    /** @var int Fewest seconds a background task waits, where no page is waiting on the reply. */
     const TASK_TIMEOUT = 120;
 
     /** @var string Base URL of the iMIS site, without /api or a trailing slash. */
@@ -57,18 +63,23 @@ class connection
     /** @var int Seconds to wait for iMIS. */
     public int $timeout = self::DEFAULT_TIMEOUT;
 
+    /** @var int Times to retry a request that timed out before giving up. */
+    public int $retries = 0;
+
     /** @var bool Whether the settings are the Membership Bridge's. */
     public bool $frombridge = false;
 
     /**
      * Returns the connection in use: the Membership Bridge's when it is set, else the logbook's own.
      *
-     * @param int $maxwait The most seconds to wait for iMIS. An interactive page keeps the short
-     *                     default; a staff-triggered audit or a background task passes a longer ceiling.
-     *                     A configured ws_timeout can still only narrow the wait, never widen it past this.
+     * @param int $atleast The fewest seconds to wait for iMIS. An interactive page uses the admin's
+     *                     configured wait; a staff audit or a background task raises this floor so a
+     *                     heavier read is not cut off at the page wait.
+     * @param int $retries Times to retry a request that times out before giving up. Background reads
+     *                     pass 1 so one slow page does not fail the whole run; pages pass 0.
      * @return self
      */
-    public static function get(int $maxwait = self::DEFAULT_TIMEOUT): self {
+    public static function get(int $atleast = 0, int $retries = 0): self {
         $connection = new self();
         if (self::bridge_installed() && trim((string) get_config(self::BRIDGE, 'rest_base_url')) !== '') {
             $connection->frombridge = true;
@@ -82,15 +93,16 @@ class connection
             $baseurl = $config->imisbaseurl ?? '';
             $username = $config->imisusername ?? '';
             $password = $config->imispassword ?? '';
-            $timeout = 0;
+            $timeout = (int) ($config->imistimeout ?? 0);
         }
         $connection->baseurl = rtrim(trim((string) $baseurl), '/');
         $connection->username = trim((string) $username);
         $connection->password = (string) $password;
-        // The caller sets the ceiling by context: a passive page keeps the short default, while an
-        // audit or a background task may wait longer for a slow IQA. A configured ws_timeout only narrows it.
-        $ceiling = $maxwait > 0 ? $maxwait : self::DEFAULT_TIMEOUT;
-        $connection->timeout = $timeout > 0 ? min($timeout, $ceiling) : $ceiling;
+        // The admin sets the interactive wait within a sane range; a missing or out-of-range value
+        // falls back to the default. A heavier read then raises this floor so it is not cut off early.
+        $base = $timeout > 0 ? max(self::MIN_TIMEOUT, min(self::MAX_TIMEOUT, $timeout)) : self::DEFAULT_TIMEOUT;
+        $connection->timeout = max($base, $atleast);
+        $connection->retries = max(0, $retries);
         return $connection;
     }
 

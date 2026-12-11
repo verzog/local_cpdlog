@@ -53,8 +53,9 @@ class import_nightly extends \core\task\scheduled_task
         if (!get_config('local_cpdlog', 'importnightly')) {
             return;
         }
-        // No page is waiting on this task, so give a slow IQA the longer background timeout.
-        $source = new imis_iqa_source(connection::get(connection::TASK_TIMEOUT));
+        // No page is waiting on this task, so give a slow IQA the longer background timeout, and
+        // retry a timed-out page once so one slow read does not fail the whole overnight audit.
+        $source = new imis_iqa_source(connection::get(connection::TASK_TIMEOUT, 1));
         if (!$source->is_configured()) {
             mtrace(get_string('import:notconfigured', 'local_cpdlog'));
             return;
