@@ -236,6 +236,9 @@ $string['import:auditqueued'] = 'The audit has been queued. iMIS is read in the 
 $string['import:badobject'] = 'That is not a valid iMIS business object name.';
 $string['import:conflicts'] = 'Import conflicts';
 $string['import:conflicts_desc'] = 'These records, as last audited, look like entries already in the logbook: same member, day, category and hours. Import a record anyway if it is a different activity; skip it if it is the same one. A skipped record stays skipped in later audits.';
+$string['import:cronago'] = '{$a} ago';
+$string['import:cronnever'] = 'never';
+$string['import:cronstalled'] = 'This has been waiting {$a->waiting} and still has not started. Moodle\'s scheduled task runner last ran {$a->cron}, so background jobs may not be running on this server. Ask your administrator to check that Moodle cron is running; this will finish on its own once it does.';
 $string['import:csvempty'] = 'The CSV file is empty or has no header line.';
 $string['import:csvfile'] = 'CSV file';
 $string['import:csvfile_help'] = 'A UTF-8 CSV file whose first line names the columns, with one CPD record per line. Name the columns in the import settings. Dates may be DD/MM/YYYY or YYYY-MM-DD.';
@@ -250,6 +253,7 @@ $string['import:importanyway'] = 'Import anyway';
 $string['import:importdone'] = 'CPD history records imported: {$a}.';
 $string['import:imported'] = 'Imported';
 $string['import:incoming'] = 'Record to import';
+$string['import:inprogress'] = 'Running in the background — started {$a} ago. This page refreshes itself, so the results will appear here automatically; you do not need to reload it.';
 $string['import:locked'] = 'Another change to this member\'s CPD data is under way. Try again in a moment.';
 $string['import:mappingincomplete'] = 'The import mapping is incomplete. Set these in the import settings: {$a}.';
 $string['import:mappingmissing'] = 'Name the source\'s columns in the <a href="{$a}">import settings</a> before running an audit. Show source fields lists the columns available.';
