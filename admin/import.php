@@ -82,8 +82,8 @@ if ($data = $form->get_data()) {
             $run = auditor::run($source, (string) $data->memberid, (int) $USER->id);
             redirect(new moodle_url($url, ['runid' => $run->id]));
         } else {
-            // iMIS can be slow, so audit it in the background; the page returns at once and the run
-            // fills in as the task runs, keeping the web server from timing out (504) on a slow IQA.
+            // An iMIS read can be slow, so audit it in the background; the page returns at once and
+            // the run fills in as the task runs, keeping the web server from timing out (504).
             $run = auditor::queue((string) $data->memberid, (int) $USER->id);
             redirect(
                 new moodle_url($url, ['runid' => $run->id]),
