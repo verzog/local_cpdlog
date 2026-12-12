@@ -70,7 +70,8 @@ class auditor
     }
 
     /**
-     * Audits a source.
+     * Audits a source now, creating a run and filling it in. Used for a quick source such as a CSV
+     * file and for the nightly task; a slow source such as iMIS is better queued (see queue()).
      *
      * @param source $source The source.
      * @param string $memberid Only this member, by their ID in the source; '' for everyone.
@@ -79,19 +80,82 @@ class auditor
      * @throws \moodle_exception If the mapping is incomplete or the source cannot be read.
      */
     public static function run(source $source, string $memberid, int $requestedby): \stdClass {
+        self::require_mapping();
+        $run = self::create_run($source->get_name(), $memberid, $requestedby, 'audited');
+        self::populate($run, $source, trim($memberid));
+        return $run;
+    }
+
+    /**
+     * Queues a background audit of iMIS for one member (or everyone), so a slow iMIS never holds up
+     * the page. The run starts as 'auditing' and an adhoc task fills it in.
+     *
+     * @param string $memberid Only this member, by their iMIS ID; '' for everyone.
+     * @param int $requestedby The staff member running it.
+     * @return \stdClass The run, waiting to be audited.
+     * @throws \moodle_exception If the mapping is incomplete.
+     */
+    public static function queue(string $memberid, int $requestedby): \stdClass {
+        self::require_mapping();
+        $run = self::create_run('imis', $memberid, $requestedby, 'auditing');
+        $task = new \local_cpdlog\task\audit_run();
+        $task->set_custom_data(['runid' => $run->id]);
+        \core\task\manager::queue_adhoc_task($task);
+        return $run;
+    }
+
+    /**
+     * Fills in a queued iMIS run in the background, with the task timeout and one retry so a slow
+     * page does not fail it. On failure the run is marked failed and the error re-thrown, so the
+     * adhoc task retries.
+     *
+     * @param int $runid The run to audit.
+     * @return int How many rows were audited.
+     * @throws \moodle_exception If the mapping is incomplete or iMIS cannot be read.
+     */
+    public static function run_queued(int $runid): int {
         global $DB;
-        $mapping = mapping::get();
-        if ($missing = $mapping->get_missing()) {
+        self::require_mapping();
+        $run = $DB->get_record(self::RUN_TABLE, ['id' => $runid], '*', MUST_EXIST);
+        try {
+            $source = new imis_iqa_source(connection::get(connection::TASK_TIMEOUT, 1));
+            $audited = self::populate($run, $source, (string) ($run->memberid ?? ''));
+            $DB->update_record(self::RUN_TABLE, (object) ['id' => $runid, 'status' => 'audited', 'timemodified' => time()]);
+            return $audited;
+        } catch (\moodle_exception $e) {
+            $DB->update_record(self::RUN_TABLE, (object) ['id' => $runid, 'status' => 'failed', 'timemodified' => time()]);
+            throw $e;
+        }
+    }
+
+    /**
+     * Throws when the import mapping is not complete enough to audit.
+     *
+     * @return void
+     * @throws \moodle_exception If a required mapping column is not set.
+     */
+    private static function require_mapping(): void {
+        if ($missing = mapping::get()->get_missing()) {
             throw new \moodle_exception('import:mappingincomplete', 'local_cpdlog', '', implode(', ', $missing));
         }
-        $memberid = trim($memberid);
-        $rows = $source->get_rows($memberid);
+    }
 
+    /**
+     * Creates a run record.
+     *
+     * @param string $source imis or csv.
+     * @param string $memberid The member audited, or '' for everyone.
+     * @param int $requestedby The staff member running it; 0 for the nightly task.
+     * @param string $status The run's starting status.
+     * @return \stdClass The run, with its id.
+     */
+    private static function create_run(string $source, string $memberid, int $requestedby, string $status): \stdClass {
+        global $DB;
         $now = time();
         $run = (object) [
-            'source' => $source->get_name(),
-            'memberid' => $memberid === '' ? null : $memberid,
-            'status' => 'audited',
+            'source' => $source,
+            'memberid' => trim($memberid) === '' ? null : trim($memberid),
+            'status' => $status,
             'counts' => null,
             'requestedby' => $requestedby,
             'importedby' => 0,
@@ -99,7 +163,24 @@ class auditor
             'timemodified' => $now,
         ];
         $run->id = $DB->insert_record(self::RUN_TABLE, $run);
+        return $run;
+    }
 
+    /**
+     * Reads a source and records every candidate row against the run, with its outcome and counts.
+     * Any rows already on the run are cleared first, so a retried audit does not double them.
+     *
+     * @param \stdClass $run The run to fill in.
+     * @param source $source The source to read.
+     * @param string $memberid Only this member, by their ID in the source; '' for everyone.
+     * @return int How many rows were recorded.
+     * @throws \moodle_exception If the source cannot be read.
+     */
+    private static function populate(\stdClass $run, source $source, string $memberid): int {
+        global $DB;
+        $mapping = mapping::get();
+        $rows = $source->get_rows($memberid);
+        $DB->delete_records(self::ROW_TABLE, ['runid' => $run->id]);
         $categories = [];
         foreach (category::get_records() as $category) {
             $categories[$category->get('shortname')] = (int) $category->get('id');
@@ -114,7 +195,6 @@ class auditor
             array_push($records, ...$auditor->classify($mapped));
         }
         $DB->insert_records(self::ROW_TABLE, $records);
-
         $counts = array_fill_keys(self::OUTCOMES, 0);
         foreach ($records as $record) {
             $counts[$record->outcome]++;
@@ -122,7 +202,7 @@ class auditor
         $run->counts = json_encode($counts);
         $DB->set_field(self::RUN_TABLE, 'counts', $run->counts, ['id' => $run->id]);
         self::prune();
-        return $run;
+        return count($records);
     }
 
     /** @var \stdClass The run. */

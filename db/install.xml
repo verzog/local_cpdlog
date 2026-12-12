@@ -209,7 +209,7 @@
         <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
         <FIELD NAME="source" TYPE="char" LENGTH="20" NOTNULL="true" SEQUENCE="false" COMMENT="imis or csv."/>
         <FIELD NAME="memberid" TYPE="char" LENGTH="100" NOTNULL="false" SEQUENCE="false" COMMENT="The one member audited, by their ID in the source; null for everyone."/>
-        <FIELD NAME="status" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="audited" SEQUENCE="false" COMMENT="audited, queued, imported or failed."/>
+        <FIELD NAME="status" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="audited" SEQUENCE="false" COMMENT="auditing, audited, queued, imported or failed."/>
         <FIELD NAME="counts" TYPE="text" NOTNULL="false" SEQUENCE="false" COMMENT="JSON: rows by outcome."/>
         <FIELD NAME="requestedby" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="The staff member who ran it; 0 for the nightly task or once their own data is deleted."/>
         <FIELD NAME="importedby" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="The staff member who imported it; 0 for none, the nightly task, or once their own data is deleted."/>
