@@ -97,6 +97,13 @@ if ($data = $form->get_data()) {
     }
 }
 
+// While a background audit or import is still running, refresh the page on its own so the results
+// appear without the staff member having to reload by hand.
+$displayrun = $runid ? $DB->get_record(auditor::RUN_TABLE, ['id' => $runid], '*', MUST_EXIST) : null;
+if ($displayrun && in_array($displayrun->status, ['auditing', 'queued'], true)) {
+    $PAGE->set_periodic_refresh_delay(5);
+}
+
 echo $OUTPUT->header();
 echo $OUTPUT->heading(get_string('import', 'local_cpdlog'));
 echo html_writer::tag('p', get_string('import_desc', 'local_cpdlog'));
@@ -122,7 +129,7 @@ if ($fields !== null) {
 
 // One run's results.
 if ($runid) {
-    $run = $DB->get_record(auditor::RUN_TABLE, ['id' => $runid], '*', MUST_EXIST);
+    $run = $displayrun;
     $counts = (array) json_decode((string) $run->counts);
     $when = userdate($run->timecreated, get_string('strftimedatetimefull', 'local_cpdlog'));
     echo $OUTPUT->heading(get_string('import:run', 'local_cpdlog', $when), 3);
@@ -140,8 +147,24 @@ if ($runid) {
             'post',
             ['primary' => true]
         );
-    } else if ($run->status !== 'audited') {
-        echo $OUTPUT->notification(get_string('import:status:' . $run->status, 'local_cpdlog'), 'info');
+    } else if ($run->status === 'auditing' || $run->status === 'queued') {
+        // Still running in the background: show how long it has waited, and warn if it looks stuck
+        // because the task runner (cron) is not running.
+        $progress = auditor::progress($run);
+        if ($progress->stalled) {
+            $cron = $progress->lastcron
+                ? get_string('import:cronago', 'local_cpdlog', format_time(time() - $progress->lastcron))
+                : get_string('import:cronnever', 'local_cpdlog');
+            $info = (object) ['waiting' => format_time($progress->waiting), 'cron' => $cron];
+            echo $OUTPUT->notification(get_string('import:cronstalled', 'local_cpdlog', $info), 'warning');
+        } else {
+            echo $OUTPUT->notification(
+                get_string('import:inprogress', 'local_cpdlog', format_time($progress->waiting)),
+                'info'
+            );
+        }
+    } else if ($run->status === 'failed') {
+        echo $OUTPUT->notification(get_string('import:status:failed', 'local_cpdlog'), 'error');
     }
 
     $conditions = ['runid' => $runid] + ($outcome !== '' ? ['outcome' => $outcome] : []);
