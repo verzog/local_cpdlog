@@ -61,14 +61,12 @@ $objectfields = null;
 $error = '';
 if ($data = $form->get_data()) {
     try {
-        if ($data->source === 'csv') {
-            $source = new csv_source((string) $form->get_file_content('csvfile'));
-        } else {
-            // Staff trigger this read and wait on the page, but an audit reads more than a list, so
-            // give it a longer wait than a passive page before it gives up on a slow iMIS.
-            $source = new imis_iqa_source(connection::get(connection::AUDIT_TIMEOUT));
-        }
         if (!empty($data->fields)) {
+            // Listing the source's columns is a quick read, so it stays on the page. iMIS reads one
+            // row, which the audit wait covers comfortably.
+            $source = $data->source === 'csv'
+                ? new csv_source((string) $form->get_file_content('csvfile'))
+                : new imis_iqa_source(connection::get(connection::AUDIT_TIMEOUT));
             $fields = $source->get_fields();
             $object = trim((string) get_config('local_cpdlog', 'importobject'));
             if ($source instanceof imis_iqa_source && $object !== '') {
@@ -78,9 +76,21 @@ if ($data = $form->get_data()) {
                     $objectfields = [$object => []];
                 }
             }
-        } else {
+        } else if ($data->source === 'csv') {
+            // A CSV is a local file, fast enough to audit on the page.
+            $source = new csv_source((string) $form->get_file_content('csvfile'));
             $run = auditor::run($source, (string) $data->memberid, (int) $USER->id);
             redirect(new moodle_url($url, ['runid' => $run->id]));
+        } else {
+            // iMIS can be slow, so audit it in the background; the page returns at once and the run
+            // fills in as the task runs, keeping the web server from timing out (504) on a slow IQA.
+            $run = auditor::queue((string) $data->memberid, (int) $USER->id);
+            redirect(
+                new moodle_url($url, ['runid' => $run->id]),
+                get_string('import:auditqueued', 'local_cpdlog'),
+                null,
+                \core\output\notification::NOTIFY_SUCCESS
+            );
         }
     } catch (moodle_exception $e) {
         $error = $e->getMessage();

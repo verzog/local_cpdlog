@@ -28,6 +28,7 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Psr7\Response;
 use local_cpdlog\persistent\entry;
+use local_cpdlog\task\audit_run;
 use local_cpdlog\task\import_nightly;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Psr\Http\Message\RequestInterface;
@@ -37,6 +38,8 @@ use Psr\Http\Message\RequestInterface;
  */
 #[CoversClass(imis_iqa_source::class)]
 #[CoversClass(import_nightly::class)]
+#[CoversClass(auditor::class)]
+#[CoversClass(audit_run::class)]
 final class imis_import_test extends \advanced_testcase
 {
     /** @var array Replies by path prefix. */
@@ -145,6 +148,39 @@ final class imis_import_test extends \advanced_testcase
         $this->assertFalse($source->is_configured());
         $this->expectException(\moodle_exception::class);
         $source->get_rows();
+    }
+
+    /**
+     * A staff member's iMIS audit is queued, not run on the page: the run starts as 'auditing' with
+     * no rows, and the adhoc task fills it in and marks it 'audited'.
+     */
+    public function test_queue_background_audit(): void {
+        global $DB;
+        $this->iqa([
+            ['ID' => '1001', 'Ordinal' => '7', 'ActivityDate' => '2026-03-10T00:00:00', 'EducationPoints' => 1.5,
+                'MeasuringOutcomesPoints' => 0.5],
+        ]);
+
+        // Queuing returns at once without reading iMIS.
+        $run = auditor::queue('1001', 2);
+        $this->assertSame('auditing', $run->status);
+        $this->assertSame([], $this->requests);
+        $this->assertSame(0, $DB->count_records(auditor::ROW_TABLE, ['runid' => $run->id]));
+
+        $task = \core\task\manager::get_next_adhoc_task(time());
+        $this->assertInstanceOf(audit_run::class, $task);
+        ob_start();
+        $task->execute();
+        $this->assertStringContainsString('Audit done: 2 new', ob_get_clean());
+        \core\task\manager::adhoc_task_complete($task);
+
+        // The run is now audited, with the IQA read once, for this member.
+        $audited = $DB->get_record(auditor::RUN_TABLE, ['id' => $run->id], '*', MUST_EXIST);
+        $this->assertSame('audited', $audited->status);
+        $this->assertSame(2, json_decode($audited->counts, true)['new']);
+        $query = 'GET /api/iqa?QueryName=%24%2F_SCCA%2FCPD%2FHistory&Parameter=1001&limit=100&offset=0';
+        $this->assertContains($query, $this->requests);
+        $this->assertSame([], preg_grep('~^(PUT|DELETE|POST /api)~', $this->requests));
     }
 
     /**
