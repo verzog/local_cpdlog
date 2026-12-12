@@ -184,6 +184,40 @@ final class imis_import_test extends \advanced_testcase
     }
 
     /**
+     * progress() reports the wait and flags a run as stalled once it has waited a while with no
+     * sign of the task runner, so the import page can warn that cron may not be running.
+     */
+    public function test_progress_detects_a_stalled_task(): void {
+        global $DB;
+        $this->iqa([
+            ['ID' => '1001', 'Ordinal' => '7', 'ActivityDate' => '2026-03-10T00:00:00', 'EducationPoints' => 1.0],
+        ]);
+        $run = auditor::queue('1001', 2);
+
+        // Just queued: waiting is tiny, so it is not flagged as stalled yet.
+        $fresh = auditor::progress($run);
+        $this->assertLessThan(5, $fresh->waiting);
+        $this->assertFalse($fresh->stalled);
+
+        // Pretend it has waited ten minutes and no scheduled task has ever run: cron looks stopped.
+        $DB->set_field(auditor::RUN_TABLE, 'timecreated', time() - 600, ['id' => $run->id]);
+        $run->timecreated = time() - 600;
+        $DB->execute('UPDATE {task_scheduled} SET lastruntime = 0');
+        $stalled = auditor::progress($run);
+        $this->assertGreaterThanOrEqual(600, $stalled->waiting);
+        $this->assertNull($stalled->lastcron);
+        $this->assertTrue($stalled->stalled);
+
+        // Once the task runs, the run is audited and no longer in progress.
+        $task = \core\task\manager::get_next_adhoc_task(time());
+        ob_start();
+        $task->execute();
+        ob_get_clean();
+        \core\task\manager::adhoc_task_complete($task);
+        $this->assertSame('audited', $DB->get_field(auditor::RUN_TABLE, 'status', ['id' => $run->id]));
+    }
+
+    /**
      * The nightly task does nothing until switched on, only audits in a dry run, and imports into
      * the logbook once the dry run is off.
      */

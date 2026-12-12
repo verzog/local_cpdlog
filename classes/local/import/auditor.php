@@ -129,6 +129,40 @@ class auditor
     }
 
     /**
+     * How a background run ('auditing' or 'queued') is getting on, for the import page: how long it
+     * has waited, and whether it looks stalled because the task runner (cron) is not running.
+     *
+     * A queued adhoc task is normally picked up within a minute. If the run's task is still due but
+     * unrun after a few minutes, and no scheduled task has run recently either, cron is probably
+     * not running, so the run will never finish on its own until it is.
+     *
+     * @param \stdClass $run A run whose status is 'auditing' or 'queued'.
+     * @return \stdClass waiting (seconds waited), stalled (bool), lastcron (int epoch, or null).
+     */
+    public static function progress(\stdClass $run): \stdClass {
+        global $DB;
+        $now = time();
+        $waiting = max(0, $now - (int) $run->timecreated);
+        // The newest scheduled-task run time is a rough "when did cron last run at all".
+        $lastcron = (int) $DB->get_field_sql('SELECT MAX(lastruntime) FROM {task_scheduled}');
+        $lastcron = $lastcron > 0 ? $lastcron : null;
+        // Is this run's own adhoc task still queued and due to run?
+        $classname = '\\' . ($run->status === 'queued'
+            ? \local_cpdlog\task\import_run::class
+            : \local_cpdlog\task\audit_run::class);
+        $pending = false;
+        foreach ($DB->get_records('task_adhoc', ['classname' => $classname], '', 'id, customdata, nextruntime') as $task) {
+            $data = json_decode((string) $task->customdata);
+            if ($data && (int) ($data->runid ?? 0) === (int) $run->id) {
+                $pending = (int) $task->nextruntime <= $now;
+                break;
+            }
+        }
+        $stalled = $pending && $waiting > 150 && ($lastcron === null || $now - $lastcron > 180);
+        return (object) ['waiting' => $waiting, 'stalled' => $stalled, 'lastcron' => $lastcron];
+    }
+
+    /**
      * Throws when the import mapping is not complete enough to audit.
      *
      * @return void
