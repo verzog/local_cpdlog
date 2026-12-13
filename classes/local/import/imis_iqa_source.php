@@ -115,7 +115,9 @@ class imis_iqa_source implements source
      * @throws \moodle_exception If iMIS cannot be read.
      */
     public function get_rows(string $memberid = ''): iterable {
-        foreach ($this->client()->rows($this->path($memberid), self::MAX_ROWS) as $row) {
+        // Strict: a history larger than the cap fails the audit rather than quietly importing only
+        // the first part and leaving the rest, run after run, unaudited.
+        foreach ($this->client()->rows($this->path($memberid), self::MAX_ROWS, true) as $row) {
             yield client::properties($row);
         }
     }

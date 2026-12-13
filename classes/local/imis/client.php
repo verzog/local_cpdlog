@@ -106,10 +106,12 @@ class client
      *
      * @param string $path Path from the site root, with its own query string if any.
      * @param int $max The most rows to read.
+     * @param bool $strict Throw if there is more than $max to read, rather than stop at $max, so a
+     *                     caller that needs the whole list is never handed a silently truncated one.
      * @return \Generator The rows, each a \stdClass.
-     * @throws \moodle_exception On failure.
+     * @throws \moodle_exception On failure, or in strict mode when there are more than $max rows.
      */
-    public function rows(string $path, int $max = self::MAX_ROWS): \Generator {
+    public function rows(string $path, int $max = self::MAX_ROWS, bool $strict = false): \Generator {
         $offset = 0;
         $read = 0;
         $separator = str_contains($path, '?') ? '&' : '?';
@@ -120,12 +122,23 @@ class client
             }
             $page = array_values(array_filter($body->Items->{'$values'}, fn($row) => $row instanceof \stdClass));
             foreach ($page as $row) {
-                yield $row;
-                if (++$read >= $max) {
+                if ($read >= $max) {
+                    // More rows than the cap: a strict read must not look complete when it is not.
+                    if ($strict) {
+                        throw new \moodle_exception('imis:toomany', 'local_cpdlog', '', $max);
+                    }
                     return;
                 }
+                yield $row;
+                $read++;
             }
             $hasnext = (bool) self::value($body->HasNext ?? false);
+            if ($read >= $max) {
+                if ($strict && $hasnext) {
+                    throw new \moodle_exception('imis:toomany', 'local_cpdlog', '', $max);
+                }
+                return;
+            }
             $next = isset($body->NextOffset) ? (int) self::value($body->NextOffset) : $offset + count($page);
             if ($next <= $offset) {
                 break;

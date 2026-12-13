@@ -27,6 +27,8 @@ namespace local_cpdlog\local\import;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Psr7\Response;
+use local_cpdlog\local\imis\client;
+use local_cpdlog\local\imis\connection;
 use local_cpdlog\persistent\entry;
 use local_cpdlog\task\audit_run;
 use local_cpdlog\task\import_nightly;
@@ -40,6 +42,7 @@ use Psr\Http\Message\RequestInterface;
 #[CoversClass(import_nightly::class)]
 #[CoversClass(auditor::class)]
 #[CoversClass(audit_run::class)]
+#[CoversClass(client::class)]
 final class imis_import_test extends \advanced_testcase
 {
     /** @var array Replies by path prefix. */
@@ -199,6 +202,28 @@ final class imis_import_test extends \advanced_testcase
         };
         $rows = iterator_to_array((new imis_iqa_source())->get_rows('1001'));
         $this->assertCount(100, $rows);
+    }
+
+    /**
+     * A strict read of more rows than the cap fails, so a truncated history is never passed off as
+     * complete (which would import only a prefix and never audit the rest).
+     */
+    public function test_too_large_a_read_fails_rather_than_truncating(): void {
+        $page = array_map([self::class, 'row'], array_fill(0, 100, [
+            'ID' => '1001', 'Ordinal' => '7', 'ActivityDate' => '2026-03-10T00:00:00', 'EducationPoints' => 1.0,
+        ]));
+        $this->replies['/api/iqa?QueryName=%24%2F_SCCA%2FCPD%2FHistory'] = function ($request) use ($page) {
+            parse_str($request->getUri()->getQuery(), $query);
+            $offset = (int) ($query['offset'] ?? 0);
+            return new Response(200, [], json_encode([
+                'Items' => ['$values' => $page],
+                'HasNext' => true,
+                'NextOffset' => $offset + 100,
+            ]));
+        };
+        $client = new client(connection::get());
+        $this->expectException(\moodle_exception::class);
+        iterator_to_array($client->rows('/api/iqa?QueryName=' . rawurlencode('$/_SCCA/CPD/History'), 150, true));
     }
 
     /**

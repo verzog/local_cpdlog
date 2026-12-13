@@ -56,6 +56,9 @@ class auditor
     /** @var string[] Every outcome, in the order they are listed. */
     const OUTCOMES = ['new', 'conflict', 'changed', 'unmatched', 'existing', 'skipped'];
 
+    /** @var string[] Statuses in which the audit has finished, so its rows are complete and settled. */
+    const COMPLETE_STATUSES = ['audited', 'queued', 'imported'];
+
     /** @var int Days runs are kept; rows staff decided on are kept for good. */
     const KEEP_DAYS = 90;
 
