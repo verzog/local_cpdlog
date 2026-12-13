@@ -35,6 +35,9 @@ use local_cpdlog\local\imis\connection;
  */
 class imis_iqa_source implements source
 {
+    /** @var int The most history rows read in one import: a safety limit against a runaway read. */
+    const MAX_ROWS = 200000;
+
     /** @var connection The iMIS connection. */
     protected connection $connection;
 
@@ -104,18 +107,17 @@ class imis_iqa_source implements source
     }
 
     /**
-     * Returns the IQA's rows, every page.
+     * Yields the IQA's rows, every page, one at a time so a large history is never held in memory
+     * all at once (reading it all into one array exhausted PHP's memory on a real dataset).
      *
      * @param string $memberid Passed as the IQA's first prompt when set.
-     * @return array[]
+     * @return iterable Each row as column => value.
      * @throws \moodle_exception If iMIS cannot be read.
      */
-    public function get_rows(string $memberid = ''): array {
-        $rows = [];
-        foreach ($this->client()->get_all($this->path($memberid), PHP_INT_MAX) as $row) {
-            $rows[] = client::properties($row);
+    public function get_rows(string $memberid = ''): iterable {
+        foreach ($this->client()->rows($this->path($memberid), self::MAX_ROWS) as $row) {
+            yield client::properties($row);
         }
-        return $rows;
     }
 
     /**

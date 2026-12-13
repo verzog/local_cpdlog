@@ -95,8 +95,23 @@ class client
      * @throws \moodle_exception On failure.
      */
     public function get_all(string $path, int $max = self::MAX_ROWS): array {
-        $rows = [];
+        return iterator_to_array($this->rows($path, $max), false);
+    }
+
+    /**
+     * Yields every row of a list, such as GET /api/Event, a page at a time, so a long list is never
+     * held in memory all at once (reading a whole CPD history into one array exhausted PHP's memory
+     * on a real dataset). It stops at $max rows, when iMIS reports no next page, or if the offset
+     * stops moving forward, so a query that always claims a next page cannot be read for ever.
+     *
+     * @param string $path Path from the site root, with its own query string if any.
+     * @param int $max The most rows to read.
+     * @return \Generator The rows, each a \stdClass.
+     * @throws \moodle_exception On failure.
+     */
+    public function rows(string $path, int $max = self::MAX_ROWS): \Generator {
         $offset = 0;
+        $read = 0;
         $separator = str_contains($path, '?') ? '&' : '?';
         do {
             $body = $this->get($path . $separator . 'limit=' . self::PAGE_SIZE . '&offset=' . $offset);
@@ -104,11 +119,19 @@ class client
                 throw new \moodle_exception('imis:unreadable', 'local_cpdlog');
             }
             $page = array_values(array_filter($body->Items->{'$values'}, fn($row) => $row instanceof \stdClass));
-            array_push($rows, ...$page);
+            foreach ($page as $row) {
+                yield $row;
+                if (++$read >= $max) {
+                    return;
+                }
+            }
             $hasnext = (bool) self::value($body->HasNext ?? false);
-            $offset = isset($body->NextOffset) ? (int) self::value($body->NextOffset) : $offset + count($page);
-        } while ($hasnext && $page && count($rows) < $max);
-        return array_slice($rows, 0, $max);
+            $next = isset($body->NextOffset) ? (int) self::value($body->NextOffset) : $offset + count($page);
+            if ($next <= $offset) {
+                break;
+            }
+            $offset = $next;
+        } while ($hasnext && $page);
     }
 
     /**

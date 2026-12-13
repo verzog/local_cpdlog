@@ -76,7 +76,7 @@ final class imis_import_test extends \advanced_testcase
             }
             foreach ($this->replies as $prefix => $reply) {
                 if (str_starts_with($target, $prefix)) {
-                    return Create::promiseFor($reply);
+                    return Create::promiseFor($reply instanceof \Closure ? $reply($request) : $reply);
                 }
             }
             return Create::promiseFor(new Response(404));
@@ -147,7 +147,58 @@ final class imis_import_test extends \advanced_testcase
         $source = new imis_iqa_source();
         $this->assertFalse($source->is_configured());
         $this->expectException(\moodle_exception::class);
-        $source->get_rows();
+        // get_rows() is a generator, so it only reads once iterated.
+        iterator_to_array($source->get_rows());
+    }
+
+    /**
+     * A large history is read a page at a time and every row audited, without loading it all at once.
+     */
+    public function test_large_read_is_streamed_in_pages(): void {
+        global $DB;
+        $all = [];
+        for ($i = 1; $i <= 250; $i++) {
+            $all[] = self::row([
+                'ID' => '1001',
+                'Ordinal' => (string) $i,
+                'ActivityDate' => '2026-03-10T00:00:00',
+                'EducationPoints' => 1.0,
+            ]);
+        }
+        $this->replies['/api/iqa?QueryName=%24%2F_SCCA%2FCPD%2FHistory'] = function ($request) use ($all) {
+            parse_str($request->getUri()->getQuery(), $query);
+            $offset = (int) ($query['offset'] ?? 0);
+            $limit = (int) ($query['limit'] ?? 100);
+            return new Response(200, [], json_encode([
+                'Items' => ['$values' => array_values(array_slice($all, $offset, $limit))],
+                'HasNext' => ($offset + $limit) < count($all),
+                'NextOffset' => $offset + $limit,
+            ]));
+        };
+
+        $run = auditor::run(new imis_iqa_source(), '1001', 2);
+        $this->assertSame(250, json_decode($run->counts, true)['new']);
+        $this->assertSame(250, $DB->count_records(auditor::ROW_TABLE, ['runid' => $run->id]));
+        // 250 rows at 100 per page is three GETs (offset 0, 100, 200), not one giant read.
+        $this->assertCount(3, preg_grep('~/api/iqa\?.*offset=~', $this->requests));
+    }
+
+    /**
+     * A query that always claims another page at the same offset stops itself instead of looping.
+     */
+    public function test_a_runaway_read_stops_itself(): void {
+        $page = array_map([self::class, 'row'], array_fill(0, 100, [
+            'ID' => '1001', 'Ordinal' => '7', 'ActivityDate' => '2026-03-10T00:00:00', 'EducationPoints' => 1.0,
+        ]));
+        $this->replies['/api/iqa?QueryName=%24%2F_SCCA%2FCPD%2FHistory'] = function () use ($page) {
+            return new Response(200, [], json_encode([
+                'Items' => ['$values' => $page],
+                'HasNext' => true,
+                'NextOffset' => 0,
+            ]));
+        };
+        $rows = iterator_to_array((new imis_iqa_source())->get_rows('1001'));
+        $this->assertCount(100, $rows);
     }
 
     /**
