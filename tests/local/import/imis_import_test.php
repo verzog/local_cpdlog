@@ -150,7 +150,7 @@ final class imis_import_test extends \advanced_testcase
         $source = new imis_iqa_source();
         $this->assertFalse($source->is_configured());
         $this->expectException(\moodle_exception::class);
-        // get_rows() is a generator, so it only reads once iterated.
+        // A generator reads nothing until iterated, so iterate it to trigger the read.
         iterator_to_array($source->get_rows());
     }
 
