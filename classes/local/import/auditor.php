@@ -56,8 +56,14 @@ class auditor
     /** @var string[] Every outcome, in the order they are listed. */
     const OUTCOMES = ['new', 'conflict', 'changed', 'unmatched', 'existing', 'skipped'];
 
+    /** @var string[] Statuses in which the audit has finished, so its rows are complete and settled. */
+    const COMPLETE_STATUSES = ['audited', 'queued', 'imported'];
+
     /** @var int Days runs are kept; rows staff decided on are kept for good. */
     const KEEP_DAYS = 90;
+
+    /** @var int Rows inserted per batch, so a large source is never held in memory all at once. */
+    const INSERT_BATCH = 100;
 
     /**
      * Returns the logbook source of entries imported from a source.
@@ -122,7 +128,10 @@ class auditor
             $audited = self::populate($run, $source, (string) ($run->memberid ?? ''));
             $DB->update_record(self::RUN_TABLE, (object) ['id' => $runid, 'status' => 'audited', 'timemodified' => time()]);
             return $audited;
-        } catch (\moodle_exception $e) {
+        } catch (\Throwable $e) {
+            // Any catchable failure marks the run failed so it never hangs on 'auditing'; the task
+            // still rethrows, so Moodle records and retries it. A hard memory/time kill cannot be
+            // caught here, which is why populate() now streams instead of loading everything at once.
             $DB->update_record(self::RUN_TABLE, (object) ['id' => $runid, 'status' => 'failed', 'timemodified' => time()]);
             throw $e;
         }
@@ -212,31 +221,42 @@ class auditor
      */
     private static function populate(\stdClass $run, source $source, string $memberid): int {
         global $DB;
+        // A whole CPD history is large, so read it a row at a time and insert in batches, tallying
+        // as we go, rather than holding every row and record in memory (which exhausted PHP's).
+        raise_memory_limit(MEMORY_EXTRA);
         $mapping = mapping::get();
-        $rows = $source->get_rows($memberid);
         $DB->delete_records(self::ROW_TABLE, ['runid' => $run->id]);
         $categories = [];
         foreach (category::get_records() as $category) {
             $categories[$category->get('shortname')] = (int) $category->get('id');
         }
         $auditor = new self($run, $categories);
-        $records = [];
-        foreach ($rows as $row) {
+        $counts = array_fill_keys(self::OUTCOMES, 0);
+        $batch = [];
+        $total = 0;
+        foreach ($source->get_rows($memberid) as $row) {
             $mapped = $mapping->map($row);
             if ($memberid !== '' && $mapped->memberid !== $memberid) {
                 continue;
             }
-            array_push($records, ...$auditor->classify($mapped));
+            foreach ($auditor->classify($mapped) as $record) {
+                $counts[$record->outcome]++;
+                $batch[] = $record;
+                if (count($batch) >= self::INSERT_BATCH) {
+                    $DB->insert_records(self::ROW_TABLE, $batch);
+                    $total += count($batch);
+                    $batch = [];
+                }
+            }
         }
-        $DB->insert_records(self::ROW_TABLE, $records);
-        $counts = array_fill_keys(self::OUTCOMES, 0);
-        foreach ($records as $record) {
-            $counts[$record->outcome]++;
+        if ($batch) {
+            $DB->insert_records(self::ROW_TABLE, $batch);
+            $total += count($batch);
         }
         $run->counts = json_encode($counts);
         $DB->set_field(self::RUN_TABLE, 'counts', $run->counts, ['id' => $run->id]);
         self::prune();
-        return count($records);
+        return $total;
     }
 
     /** @var \stdClass The run. */

@@ -539,4 +539,30 @@ final class import_test extends \advanced_testcase
         importer::decide((int) reset($open)->id, 'skip', (int) $this->staff->id);
         $this->assertSame(['B1/EA'], array_values(array_column(importer::get_open_conflicts(), 'rowkey')));
     }
+
+    /**
+     * A conflict on a run still being audited (rows now arrive in batches before it finishes) or on
+     * one that failed is neither listed nor decidable, so a decision a retry would delete is not made.
+     */
+    public function test_conflicts_on_an_unfinished_run_are_not_actionable(): void {
+        global $DB;
+        $this->getDataGenerator()->get_plugin_generator('local_cpdlog')->create_entry([
+            'user' => $this->ann->username,
+            'period' => '2026',
+            'category' => 'EA',
+            'day' => '10/03/2026',
+            'hours' => 2,
+            'status' => entry::STATUS_APPROVED,
+        ]);
+        $run = auditor::run(self::csv([['1001', 'A1', '2026-03-10', '', '2', '', '']]), '', 0);
+        $open = importer::get_open_conflicts();
+        $this->assertSame(['A1/EA'], array_values(array_column($open, 'rowkey')));
+        $rowid = (int) reset($open)->id;
+
+        // Once the run is no longer a finished audit, its conflict drops out of sight and off limits.
+        $DB->set_field(auditor::RUN_TABLE, 'status', 'auditing', ['id' => $run->id]);
+        $this->assertSame([], importer::get_open_conflicts());
+        $this->expectException(\moodle_exception::class);
+        importer::decide($rowid, 'skip', (int) $this->staff->id);
+    }
 }

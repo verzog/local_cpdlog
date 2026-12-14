@@ -47,11 +47,12 @@ interface source
     public function get_fields(): array;
 
     /**
-     * Returns the source's rows, each as column => value.
+     * Returns the source's rows, each as column => value. May be a generator, so a large source is
+     * read a row at a time rather than held in memory all at once; callers must only iterate it.
      *
      * @param string $memberid Only this member's rows, by their ID in the source, if the source can
      *                         choose; '' for everyone. Rows are filtered again after mapping.
-     * @return array[]
+     * @return iterable Each row as column => value.
      */
-    public function get_rows(string $memberid = ''): array;
+    public function get_rows(string $memberid = ''): iterable;
 }

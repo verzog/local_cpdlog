@@ -88,17 +88,21 @@ class importer
      */
     public static function get_open_conflicts(): array {
         global $DB;
+        // Only runs whose audit has finished: a run still being audited (now filled in batches) or
+        // one that failed part way has incomplete rows that a later retry deletes and rebuilds.
+        [$donesql, $params] = $DB->get_in_or_equal(auditor::COMPLETE_STATUSES, SQL_PARAMS_NAMED, 'done');
+        [$done2sql, $params2] = $DB->get_in_or_equal(auditor::COMPLETE_STATUSES, SQL_PARAMS_NAMED, 'done2');
         return $DB->get_records_sql(
             'SELECT r.*
                FROM {' . auditor::ROW_TABLE . '} r
                JOIN {' . auditor::RUN_TABLE . '} u ON u.id = r.runid
-              WHERE r.outcome = :conflict AND r.decision IS NULL
+              WHERE r.outcome = :conflict AND r.decision IS NULL AND u.status ' . $donesql . '
                 AND r.id = (SELECT MAX(r2.id)
                               FROM {' . auditor::ROW_TABLE . '} r2
                               JOIN {' . auditor::RUN_TABLE . '} u2 ON u2.id = r2.runid
-                             WHERE r2.rowkey = r.rowkey AND u2.source = u.source)
+                             WHERE r2.rowkey = r.rowkey AND u2.source = u.source AND u2.status ' . $done2sql . ')
            ORDER BY r.memberid, r.activitydate, r.id',
-            ['conflict' => 'conflict']
+            ['conflict' => 'conflict'] + $params + $params2
         );
     }
 
@@ -117,7 +121,13 @@ class importer
         if ($row->outcome !== 'conflict' || $row->decision !== null || !in_array($decision, ['import', 'skip'], true)) {
             throw new \moodle_exception('import:notconflict', 'local_cpdlog');
         }
-        $source = $DB->get_field(auditor::RUN_TABLE, 'source', ['id' => $row->runid], MUST_EXIST);
+        $run = $DB->get_record(auditor::RUN_TABLE, ['id' => $row->runid], 'id, source, status', MUST_EXIST);
+        // A run still being audited, or one that failed, has incomplete rows a retry would rebuild,
+        // so a decision on them could be lost: only decide on a run whose audit has finished.
+        if (!in_array($run->status, auditor::COMPLETE_STATUSES, true)) {
+            throw new \moodle_exception('import:notconflict', 'local_cpdlog');
+        }
+        $source = $run->source;
         // The import comes first: if the member is busy it throws, and the decision is not recorded.
         $imported = $decision === 'import' && self::import_row($row, $source, $staffid);
         $DB->update_record(auditor::ROW_TABLE, (object) [

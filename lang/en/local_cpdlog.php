@@ -213,6 +213,7 @@ $string['imis:failed'] = 'iMIS could not be read (status {$a}).';
 $string['imis:notconfigured'] = 'The iMIS connection is not set up.';
 $string['imis:refreshed'] = 'Upcoming iMIS events read: {$a}.';
 $string['imis:signin'] = 'iMIS did not accept the service account (status {$a}).';
+$string['imis:toomany'] = 'iMIS returned more than {$a} CPD rows in one read, which is too many to audit at once. Audit members in smaller groups, or ask for the limit to be raised.';
 $string['imis:unreadable'] = 'iMIS sent a reply that could not be read.';
 $string['imis:writefailed'] = 'iMIS refused the change ({$a}).';
 $string['imisbaseurl'] = 'iMIS site address';
